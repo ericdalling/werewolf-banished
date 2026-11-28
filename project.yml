@@ -11,12 +11,20 @@ settings:
     GENERATE_INFOPLIST_FILE: YES
     INFOPLIST_KEY_CFBundleDisplayName: "Werewolf: Banished"
     INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+    INFOPLIST_KEY_NSLocalNetworkUsageDescription: "Connect phones to your Werewolf game on the local network."
     SWIFT_VERSION: "5.0"
 targets:
   WerewolfController:
     type: application
     platform: iOS
-    sources: [Apps/Shared, Apps/Controller]
+    sources:
+      - path: Apps/Shared
+        excludes: [ControllerWeb]
+      - path: Apps/Shared/ControllerWeb
+        type: folder
+        buildPhase: resources
+      - path: Apps/Controller
+      - path: Sources/BanishedRules
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -27,7 +35,14 @@ targets:
   WerewolfTV:
     type: application
     platform: tvOS
-    sources: [Apps/Shared, Apps/TV]
+    sources:
+      - path: Apps/Shared
+        excludes: [ControllerWeb]
+      - path: Apps/Shared/ControllerWeb
+        type: folder
+        buildPhase: resources
+      - path: Apps/TV
+      - path: Sources/BanishedRules
     settings:
       base:
         ASSETCATALOG_COMPILER_APPICON_NAME: BrandAssets
