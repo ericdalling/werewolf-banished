@@ -45,6 +45,9 @@ jobs:
       - name: Generate project
         run: |
           brew install xcodegen
+          python3 -m venv "$RUNNER_TEMP/branding-venv"
+          "$RUNNER_TEMP/branding-venv/bin/pip" install Pillow==11.3.0
+          "$RUNNER_TEMP/branding-venv/bin/python" scripts/generate_branding.py
           xcodegen generate
       - name: Test manual releases
         if: github.event_name == 'workflow_dispatch'
