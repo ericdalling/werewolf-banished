@@ -42,12 +42,16 @@ jobs:
         run: |
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           git merge-base --is-ancestor HEAD origin/main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
       - name: Generate project
         run: |
           brew install xcodegen
           python3 -m venv "$RUNNER_TEMP/branding-venv"
           "$RUNNER_TEMP/branding-venv/bin/pip" install Pillow==11.3.0
           "$RUNNER_TEMP/branding-venv/bin/python" scripts/generate_branding.py
+          bash scripts/generate_controller.sh
           xcodegen generate
       - name: Test manual releases
         if: github.event_name == 'workflow_dispatch'
