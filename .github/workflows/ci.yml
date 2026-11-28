@@ -19,6 +19,10 @@ jobs:
             destination: generic/platform=tvOS Simulator
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: bash scripts/generate_controller.sh
       - run: brew install xcodegen
       - name: Generate branding
         run: |
