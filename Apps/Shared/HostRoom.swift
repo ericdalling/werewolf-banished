@@ -1,0 +1,198 @@
+import AVFoundation
+import Darwin
+import Foundation
+import SwiftUI
+
+final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+    @Published private(set) var view: PublicView
+    @Published private(set) var error: String?
+    @Published private(set) var cue = ""
+    @Published private(set) var joinURL: URL?
+    let roomCode = String(Int.random(in: 1000...9999))
+
+    private var game = Game()
+    private var server: RoomServer?
+    private let narrator = AVSpeechSynthesizer()
+    private var narration: (AVSpeechUtterance, Int)?
+    private var lastPhase = Phase.lobby
+    private var warned = false
+    private var timer: Timer?
+    private let port: UInt16 = 8765
+
+    override init() {
+        view = game.publicView
+        super.init()
+        narrator.delegate = self
+    }
+
+    func open() {
+        guard server == nil else { return }
+        do {
+            let roomServer = try RoomServer(port: port) { [weak self] method, path, data in
+                self?.route(method, path, data) ?? (404, "text/plain", Data())
+            }
+            roomServer.start { [weak self] in self?.error = $0 }
+            server = roomServer
+            refreshAddress()
+            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                self?.advance()
+            }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    deinit { timer?.invalidate() }
+
+    func refreshAddress() {
+        joinURL = Self.localIP.flatMap { URL(string: "http://\($0):\(port)/?room=\(roomCode)") }
+    }
+
+    private static var localIP: String? {
+        var addresses: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&addresses) == 0, let start = addresses else { return nil }
+        defer { freeifaddrs(start) }
+        for item in sequence(first: start, next: { $0.pointee.ifa_next }) {
+            let address = item.pointee
+            guard let socket = address.ifa_addr, socket.pointee.sa_family == UInt8(AF_INET),
+                  address.ifa_flags & UInt32(IFF_UP) != 0,
+                  address.ifa_flags & UInt32(IFF_LOOPBACK) == 0,
+                  String(cString: address.ifa_name).hasPrefix("en") else { continue }
+            var host = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(socket, socklen_t(socket.pointee.sa_len), &host, socklen_t(host.count), nil, 0, NI_NUMERICHOST) == 0 {
+                return String(cString: host)
+            }
+        }
+        return nil
+    }
+
+    func start() { perform { try game.start(now: Date()) } }
+    func lobby() { perform { try game.returnToLobby(now: Date()) } }
+    func pause() { perform { try game.pause(now: Date()) } }
+    func resume() { perform { try game.resume(now: Date()) } }
+
+    private func perform(_ action: () throws -> Void) {
+        do { try action(); error = nil; publish() }
+        catch { self.error = "That action isn’t available right now." }
+    }
+
+    private func advance() {
+        if joinURL == nil { refreshAddress() }
+        let now = Date()
+        if view.phase == .discussion, let deadline = view.deadline, !warned,
+           deadline.timeIntervalSince(now) <= 15 {
+            warned = true
+            speak("Fifteen seconds left.")
+        }
+        game.tick(now: now)
+        publish()
+    }
+
+    private func publish() {
+        let latest = game.publicView
+        view = latest
+        guard latest.phase != lastPhase else { return }
+        lastPhase = latest.phase
+        switch latest.phase {
+        case .announcement:
+            let opening = latest.round == 1 && latest.seats.count == 4
+            let outcome = latest.victim.map { "\(name($0)) was killed." } ?? (opening ? "The opening poll is in." : "Everyone survived.")
+            let prompt = latest.speaker.map { "\(name($0)), who are you watching and why?" } ?? "Who are you watching and why?"
+            speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)", advance: true)
+        case .discussion: warned = false
+        case .ballot: speak("Discussion is over. Cast your banishment vote.")
+        case .runoff: speak("The vote tied. Cast your runoff vote.")
+        case .result:
+            let result = latest.banished.map { "\(name($0)) was banished. They were \(latest.allegiance == .werewolves ? "a Werewolf" : "a Loyalist")." }
+                ?? latest.victim.map { "\(name($0)) was killed." } ?? "Nobody was banished."
+            let winner = latest.winner.map { $0 == .werewolves ? " The Werewolves win." : " The Loyalists win." } ?? ""
+            speak(result + winner, advance: true)
+        case .finished: break
+        default: cue = ""
+        }
+    }
+
+    func name(_ id: Int) -> String {
+        view.seats.first(where: { $0.id == id }).map { "\($0.name) · \($0.id)" } ?? ""
+    }
+
+    private func speak(_ text: String, advance: Bool = false) {
+        cue = text
+        let utterance = AVSpeechUtterance(string: text)
+        if advance {
+            let revision = view.revision
+            narration = (utterance, revision)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+                self?.finishNarration(revision: revision)
+            }
+        }
+        narrator.speak(utterance)
+    }
+
+    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let (current, revision) = self.narration, current === utterance else { return }
+            self.finishNarration(revision: revision)
+        }
+    }
+
+    private func finishNarration(revision: Int) {
+        guard narration?.1 == revision else { return }
+        narration = nil
+        perform { try game.narrationFinished(revision: revision, now: Date()) }
+    }
+
+    private struct Input: Decodable {
+        let token: UUID?
+        let roomCode: String?
+        let name: String?
+        let revision: Int?
+        let target: Int?
+    }
+
+    private func route(_ method: String, _ path: String, _ body: Data) -> (Int, String, Data) {
+        let resource = path.split(separator: "?").first.map(String.init) ?? "/"
+        if method == "GET" {
+            let files = [
+                "/": ("index.html", "text/html; charset=utf-8"),
+                "/assets/controller.js": ("assets/controller.js", "text/javascript; charset=utf-8"),
+                "/assets/controller.css": ("assets/controller.css", "text/css; charset=utf-8")
+            ]
+            if let (file, mime) = files[resource], let root = Bundle.main.resourceURL,
+               let data = try? Data(contentsOf: root.appendingPathComponent("ControllerWeb").appendingPathComponent(file)) {
+                return (200, mime, data)
+            }
+            return (404, "text/plain", Data())
+        }
+        do {
+            guard method == "POST" else { throw GameError.unavailable }
+            let input = try JSONDecoder().decode(Input.self, from: body)
+            if resource == "/api/join" {
+                guard input.roomCode == roomCode, let name = input.name else { throw GameError.invalidName }
+                let token = try game.join(name)
+                publish()
+                return json(["token": token.uuidString])
+            }
+            guard let token = input.token else { throw GameError.unavailable }
+            if resource == "/api/recover" {
+                _ = try game.playerView(token)
+                return json(["token": token.uuidString])
+            }
+            if resource == "/api/action", let revision = input.revision {
+                if let target = input.target { try game.submit(token, revision: revision, target: target, now: Date()) }
+                else { try game.acknowledge(token, revision: revision, now: Date()) }
+                publish()
+            } else if resource != "/api/view" { throw GameError.unavailable }
+            return json(try game.playerView(token))
+        } catch {
+            let message = resource == "/api/join" ? "Check the room code and name. The lobby may be closed or full." :
+                resource == "/api/action" ? "This choice is no longer available." : "Seat unavailable. Rejoin from the host screen."
+            return json(["error": message], code: 400)
+        }
+    }
+
+    private func json<T: Encodable>(_ value: T, code: Int = 200) -> (Int, String, Data) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .millisecondsSince1970
+        guard let data = try? encoder.encode(value) else { return (500, "application/json", Data("{}".utf8)) }
+        return (code, "application/json", data)
+    }
+}
