@@ -1,0 +1,9 @@
+:root { color-scheme: dark; background: #18120f; color: #fff0d4; font-family: system-ui, sans-serif; }
+body { margin: 0; }
+main { max-width: 30rem; margin: auto; padding: 1.25rem; }
+h1 { font-family: Georgia, serif; color: #f1c681; }
+form, label, .choices { display: grid; gap: .5rem; margin-bottom: .8rem; }
+input, button { padding: .75rem; border: 1px solid #907658; border-radius: .5rem; font: inherit; }
+button { background: #392819; color: #fff0d4; text-align: left; }
+button:disabled { opacity: .55; }
+code { overflow-wrap: anywhere; }

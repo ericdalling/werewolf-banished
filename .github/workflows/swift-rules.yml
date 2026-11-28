@@ -11,3 +11,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: swift test
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Exercise twenty concurrent controller connections
+        if: ${{ hashFiles('Tests/ControllerTransport/main.swift') != '' }}
+        run: |
+          swiftc Sources/BanishedRules/Game.swift Apps/Shared/RoomServer.swift Tests/ControllerTransport/main.swift -o "$RUNNER_TEMP/banished-transport-test"
+          "$RUNNER_TEMP/banished-transport-test" &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          node Tests/ControllerTransport/concurrent.mjs
