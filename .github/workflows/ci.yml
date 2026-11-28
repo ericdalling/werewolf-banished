@@ -1,0 +1,69 @@
+name: Apple build
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scheme: WerewolfController
+            destination: generic/platform=iOS Simulator
+          - scheme: WerewolfTV
+            destination: generic/platform=tvOS Simulator
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Build unsigned simulator app
+        env:
+          SCHEME: ${{ matrix.scheme }}
+          DESTINATION: ${{ matrix.destination }}
+        run: |
+          set -euo pipefail
+          xcodebuild -project WerewolfBanished.xcodeproj -scheme "$SCHEME" -configuration Release -destination "$DESTINATION" -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+          mkdir -p dist
+          APP=$(find build/Build/Products -maxdepth 2 -name "$SCHEME.app" -print -quit)
+          test -n "$APP"
+          ditto -c -k --keepParent "$APP" "dist/$SCHEME.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.scheme }}
+          path: dist/*.zip
+          if-no-files-found: error
+  rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test mvp/game.test.mjs
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, rules]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish simulator artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v0.1.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          for app in WerewolfController WerewolfTV; do unzip -tq "dist/$app.zip"; done
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TAG" --prerelease --generate-notes
+          fi
+          gh release upload "$TAG" dist/*.zip --repo "$GITHUB_REPOSITORY" --clobber
