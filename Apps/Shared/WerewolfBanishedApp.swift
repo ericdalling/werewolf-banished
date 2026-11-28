@@ -5,9 +5,6 @@ struct WerewolfBanishedApp: App {
     var body: some Scene {
         WindowGroup {
             VStack(spacing: 24) {
-                Image(systemName: "moon.stars.fill")
-                    .font(.system(size: 70))
-                    .foregroundStyle(.orange)
                 Text("WEREWOLF").font(.largeTitle.bold())
                 Text("BANISHED").font(.title2)
                 #if os(tvOS)
@@ -19,7 +16,18 @@ struct WerewolfBanishedApp: App {
             }
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(red: 0.09, green: 0.07, blue: 0.06))
+            .background {
+                GeometryReader { geometry in
+                    Image("LanternCouncil")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .accessibilityHidden(true)
+                }
+                .overlay { Color.black.opacity(0.38) }
+                .background(Color(red: 0.09, green: 0.07, blue: 0.06))
+                .ignoresSafeArea()
+            }
         }
     }
 }

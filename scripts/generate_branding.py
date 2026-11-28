@@ -1,10 +1,13 @@
-"""Generate temporary platform branding until approved art is checked in."""
+"""Generate Apple asset catalogs from the approved branding originals."""
 from pathlib import Path
 import json
-from PIL import Image, ImageDraw
+from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / "Assets/Branding/WerewolfBanished-AppIcon-1024.png"
+BRANDING = ROOT / "Assets/Branding"
+EMBLEM = BRANDING / "werewolf-banished-woodcut-emblem.png"
+COUNCIL = BRANDING / "lantern-council-under-the-wolf-moon.png"
+BACKGROUND = (24, 18, 15)
 INFO = {"author": "xcode", "version": 1}
 
 def metadata(folder, **entries):
@@ -13,24 +16,35 @@ def metadata(folder, **entries):
         json.dumps({**entries, "info": INFO}, indent=2) + "\n", encoding="utf-8"
     )
 
-if SOURCE.exists():
-    with Image.open(SOURCE) as source:
-        artwork = source.convert("RGB")
-else:
-    artwork = Image.new("RGB", (1024, 1024), (24, 18, 15))
-    draw = ImageDraw.Draw(artwork)
-    draw.ellipse((200, 150, 824, 774), fill=(215, 159, 85))
-    draw.ellipse((365, 95, 865, 595), fill=(24, 18, 15))
-    draw.polygon([(250, 780), (390, 480), (510, 650), (650, 480), (790, 780)], fill=(81, 52, 38))
+with Image.open(EMBLEM) as source:
+    emblem = source.convert("RGBA")
+with Image.open(COUNCIL) as source:
+    council = source.convert("RGB")
 
-assert artwork.size == (1024, 1024), "Expected approved 1024px artwork"
+def place(art, size):
+    fitted = ImageOps.contain(art, size, Image.Resampling.LANCZOS)
+    offset = tuple((outer - inner) // 2 for outer, inner in zip(size, fitted.size))
+    return fitted, offset
+
+def composite(art, size):
+    canvas = Image.new("RGB", size, BACKGROUND)
+    fitted, offset = place(art, size)
+    canvas.paste(fitted, offset, fitted if fitted.mode == "RGBA" else None)
+    return canvas
+
+# The shared landing image is bundled in both native targets.
+shared = ROOT / "Apps/Shared/Branding.xcassets"
+metadata(shared)
+landing = shared / "LanternCouncil.imageset"
+metadata(landing, images=[{"filename": "LanternCouncil.png", "idiom": "universal"}])
+council.save(landing / "LanternCouncil.png")
 
 ios = ROOT / "Apps/Controller/Branding.xcassets"
 metadata(ios)
 icon = ios / "AppIcon.appiconset"
 metadata(icon, images=[{"filename": "AppIcon.png", "idiom": "universal",
                        "platform": "ios", "size": "1024x1024"}])
-artwork.save(icon / "AppIcon.png")
+composite(emblem, (1024, 1024)).save(icon / "AppIcon.png")
 
 tv = ROOT / "Apps/TV/Branding.xcassets"
 metadata(tv)
@@ -38,15 +52,12 @@ brand = tv / "BrandAssets.brandassets"
 assets = []
 
 def layers(width, height):
-    # Preserve the approved square art without stretching it.
-    background = Image.new("RGB", (width, height), (24, 18, 15))
-    foreground = Image.new("RGBA", (width, height))
-    side = int(height * 0.90)
-    art = artwork.resize((side, side), Image.Resampling.LANCZOS)
-    mask = Image.new("L", (side, side))
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, side-1, side-1),
-                                           radius=max(1, side//16), fill=255)
-    foreground.paste(art, ((width-side)//2, (height-side)//2), mask)
+    size = (width, height)
+    background = Image.new("RGB", size, BACKGROUND)
+    foreground = Image.new("RGBA", size)
+    art, offset = place(emblem, (width, round(height * 0.90)))
+    x, y = offset
+    foreground.paste(art, (x, y + (height - round(height * 0.90)) // 2))
     return background, foreground
 
 def stack(name, width, height, scales):
@@ -72,11 +83,9 @@ def shelf(name, width, height, role):
     folder = brand / (name + ".imageset")
     entries = []
     for scale in (1, 2):
-        back, front = layers(width*scale, height*scale)
-        back.paste(front, (0, 0), front)
         filename = f"Shelf@{scale}x.png"
         folder.mkdir(parents=True, exist_ok=True)
-        back.save(folder / filename)
+        composite(council, (width * scale, height * scale)).save(folder / filename)
         entries.append({"filename": filename, "idiom": "tv", "scale": f"{scale}x"})
     metadata(folder, images=entries)
     assets.append({"filename": folder.name, "idiom": "tv", "role": role,
