@@ -1,0 +1,6 @@
+.build/
+build/
+dist/
+*.xcodeproj/
+Web/node_modules/
+Apps/Shared/ControllerWeb/
