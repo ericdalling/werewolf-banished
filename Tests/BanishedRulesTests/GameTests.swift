@@ -93,4 +93,86 @@ final class GameTests: XCTestCase {
         try expire(&game)
         XCTAssertEqual(game.publicView.victim, targets[1])
     }
+
+    func testHoldoutCanSpendOnlyOneVoteAndCannotVoteInRunoff() throws {
+        var (game, seats) = try start(12)
+        let holdout = try XCTUnwrap(seats.first { try game.playerView($0).role == .holdout })
+        let voters = seats.filter { $0 != holdout }
+        let holdoutID = try game.playerView(holdout).id
+        for _ in 0..<4 { try expire(&game) }
+        try finishNarration(&game)
+        try expire(&game)
+        try submit(&game, voters[0], holdoutID)
+        try expire(&game)
+        XCTAssertEqual(game.publicView.banished, holdoutID)
+        XCTAssertEqual(game.publicView.allegiance, .loyalists)
+        try finishNarration(&game)
+        for _ in 0..<4 { try expire(&game) }
+        try finishNarration(&game)
+        try expire(&game)
+        let first = try game.playerView(voters[0]).id
+        let second = try game.playerView(voters[1]).id
+        try submit(&game, holdout, first)
+        try submit(&game, voters[0], second)
+        try expire(&game)
+        XCTAssertEqual(game.phase, .runoff)
+        XCTAssertFalse(try game.playerView(holdout).canAct)
+        try expire(&game)
+        XCTAssertNil(game.publicView.banished)
+        try finishNarration(&game)
+        for _ in 0..<4 { try expire(&game) }
+        try finishNarration(&game)
+        try expire(&game)
+        XCTAssertFalse(try game.playerView(holdout).canAct)
+    }
+
+    func testDecoyOverridesSpeakerOnlyOnce() throws {
+        var (game, seats) = try start(16)
+        let decoy = try XCTUnwrap(seats.first { try game.playerView($0).role == .decoy })
+        let wolf = try XCTUnwrap(seats.first { try game.playerView($0).role == .werewolf })
+        let decoyID = try game.playerView(decoy).id
+        XCTAssertTrue(try game.playerView(wolf).pack.contains(decoyID))
+        let other = try XCTUnwrap(seats.last { $0 != decoy })
+        let decoyTarget = try game.playerView(other).id
+        for attempt in 0..<2 {
+            try submit(&game, other, decoyID)
+            for _ in 0..<3 { try expire(&game) }
+            try submit(&game, decoy, decoyTarget)
+            try submit(&game, other, decoyID)
+            if attempt == 1 {
+                let additional = try XCTUnwrap(seats.first { $0 != decoy && $0 != other })
+                try submit(&game, additional, decoyID)
+            }
+            try expire(&game)
+            XCTAssertEqual(game.publicView.speaker, attempt == 0 ? decoyTarget : decoyID)
+            XCTAssertEqual(game.publicView.suspicion, [Tally(id: decoyID, count: 1)])
+            try finishNarration(&game)
+            try expire(&game)
+            try expire(&game)
+            try finishNarration(&game)
+        }
+    }
+
+    func testTwentySeatsPauseAndResumeWithoutLeakingSubmissions() throws {
+        var (game, seats) = try start(20)
+        let first = seats[0]
+        let target = try XCTUnwrap(game.playerView(first).targets.first)
+        let revision = game.revision
+        try submit(&game, first, target)
+        try submit(&game, first, target)
+        XCTAssertThrowsError(try submit(&game, first, 0))
+        let snapshot = game.publicView
+        XCTAssertTrue(snapshot.suspicion.isEmpty)
+        XCTAssertNil(snapshot.roles)
+        XCTAssertTrue(try game.playerView(first).submitted)
+        XCTAssertEqual(try game.playerView(first).choice, target)
+        for seat in seats.dropFirst() { XCTAssertFalse(try game.playerView(seat).submitted) }
+        try game.pause(now: now.addingTimeInterval(2))
+        game.tick(now: now.addingTimeInterval(100))
+        XCTAssertEqual(game.revision, revision)
+        try game.resume(now: now.addingTimeInterval(100))
+        XCTAssertEqual(game.deadline, now.addingTimeInterval(106))
+        try expire(&game)
+        XCTAssertThrowsError(try game.submit(first, revision: revision, target: target, now: now))
+    }
 }
