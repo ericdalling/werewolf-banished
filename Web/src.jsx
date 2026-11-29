@@ -73,7 +73,7 @@ function Controller() {
   const [selection, setSelection] = useState(() => { try { return JSON.parse(sessionStorage.getItem(key + ':selection')) } catch { return null } })
   useEffect(() => { if (selection) sessionStorage.setItem(key + ':selection', JSON.stringify(selection)); else sessionStorage.removeItem(key + ':selection') }, [selection])
   const room = view?.room
-  const selected = selection?.revision === room?.revision ? selection.target : null
+  const selected = selection && room && selection.revision === room.revision ? selection.target : null
   const name = id => id === 0 ? 'No preference' : room?.seats.find(seat => seat.id === id)?.name
   const selectToken = value => {
     setRecoveryID('')
