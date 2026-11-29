@@ -33,7 +33,7 @@ final class GameTests: XCTestCase {
         try game.start(now: now)
         let reveal = game.revision
         for seat in seats { try game.acknowledge(seat, revision: reveal, now: now) }
-        XCTAssertEqual(game.phase, .suspicion)
+        XCTAssertEqual(game.phase, .firstChoice)
         XCTAssertNil(game.deadline)
         let revision = game.revision
         for seat in seats.dropLast() {
@@ -43,7 +43,7 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(game.revision, revision)
         try game.submit(seats.last!, revision: revision, target: 0, now: now)
         game.tick(now: now.addingTimeInterval(3601))
-        XCTAssertEqual(game.phase, .firstChoice)
+        XCTAssertEqual(game.phase, .finalChoice)
         XCTAssertNil(game.deadline)
         XCTAssertThrowsError(try game.submit(seats[0], revision: revision, target: 0, now: now))
     }
