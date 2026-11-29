@@ -17,6 +17,29 @@ const choices = {
   holdout: 'Choose a backup suspect',
 }
 
+const roleHelp = {
+  werewolf: 'Eliminate the loyalists while concealing your allegiance.',
+  decoy: 'Help the werewolves win. Your special speaker ability can redirect the opening question once.',
+  protector: 'Help the loyalists win by shielding a player from an attack.',
+  loyalist: 'Find and banish the werewolves through discussion and voting.',
+  holdout: 'Help the loyalists win. Your special ability allows a later ballot after banishment.'
+}
+function actionHelp(phase, role) {
+  const wolf = role === 'werewolf' || role === 'decoy'
+  switch (phase) {
+    case 'suspicion': return { title: wolf ? 'Choose a player for the public suspicion poll' : 'Who do you suspect?', detail: 'This opening poll informs discussion only. It does not attack or banish anyone. Individual choices are private; totals may be shared.', button: 'Lock in suspicion' }
+    case 'firstChoice':
+    case 'finalChoice': {
+      const final = phase === 'finalChoice'
+      return { title: choices[role], detail: (wolf ? 'Choose a victim for the pack attack.' : role === 'protector' ? 'Choose whom to shield from an attack.' : 'Choose a backup suspect for the suspicion process, not a banishment.') + (final ? ' Confirm or change your earlier choice.' : ' You will have a later opportunity to confirm or change this choice.'), button: final ? 'Lock in final choice' : wolf ? 'Lock in attack choice' : role === 'protector' ? 'Lock in protection' : 'Lock in backup suspect' }
+    }
+    case 'speaker': return { title: phaseLabels.speaker, detail: 'Suggest who should begin the village discussion. This is not a banishment vote.', button: 'Lock in speaker choice' }
+    case 'ballot': return { title: phaseLabels.ballot, detail: 'Choose whom the village should banish. Unlike the suspicion poll, this ballot can eliminate a player.', button: 'Lock in vote' }
+    case 'runoff': return { title: phaseLabels.runoff, detail: 'The previous ballot was tied. Choose among the remaining candidates to resolve the tie.', button: 'Lock in runoff vote' }
+    default: return null
+  }
+}
+
 async function request(path, body) {
   const response = await fetch('/api/' + path, {
     method: 'POST',
@@ -43,12 +66,15 @@ function Controller() {
   const [error, setError] = useState('')
   const [connection, setConnection] = useState('')
   const [busy, setBusy] = useState(false)
+  const [selection, setSelection] = useState(null)
   const room = view?.room
+  const selected = selection?.revision === room?.revision ? selection.target : null
   const name = id => id === 0 ? 'No preference' : room?.seats.find(seat => seat.id === id)?.name
   const selectToken = value => {
     if (value) localStorage.setItem(key, value)
     else localStorage.removeItem(key)
     setView(null)
+    setSelection(null)
     setToken(value)
   }
 
@@ -115,8 +141,8 @@ function Controller() {
     {error && <p role="alert">{error}</p>}
   </main>
 
-  const title = room?.phase === 'firstChoice' || room?.phase === 'finalChoice'
-    ? choices[view.role] : phaseLabels[room?.phase]
+  const action = view ? actionHelp(room.phase, view.role) : null
+  const title = action?.title
 
   return <main>
     <h1>Werewolf: Banished</h1>
@@ -125,18 +151,20 @@ function Controller() {
       {room.phase === 'lobby' && <p>Waiting for the host</p>}
       {room.phase === 'reveal' && <>
         <h2>Your role is {view.role}</h2>
+        <p>{roleHelp[view.role]}</p>
         {view.pack.length > 0 && <p>Packmates: {view.pack.map(name).join(', ')}</p>}
         {view.role === 'decoy' && <p>Once per game, your speaker suggestion directs the opening question.</p>}
         {view.canAct && <button disabled={busy} onClick={() => submit(null)}>Ready</button>}
       </>}
-      {title && <h2>{title}</h2>}
+      {title && <><p>Private role: {view.role} · {room.phase}</p><h2>{title}</h2><p>{action.detail}</p></>}
       {room.phase === 'finalChoice' && Object.keys(view.firstPicks).length > 0 && <p>
         First picks: {Object.entries(view.firstPicks).map(([id, target]) => name(Number(id)) + ' → ' + name(target)).join(', ')}
       </p>}
       {title && !view.submitted && <div className="choices">
-        {view.targets.map(id => <button key={id} disabled={!view.canAct || busy || !!connection} onClick={() => submit(id)}>{name(id)}</button>)}
+        {view.targets.map(id => <button key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => setSelection({ revision: room.revision, target: id })}>{selected === id ? '✓ ' : ''}{name(id)}</button>)}
+        <button disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection} onClick={() => submit(selected)}>{action.button}</button>
       </div>}
-      {view.submitted && <p role="status">Choice submitted</p>}
+      {view.submitted && <p role="status">Choice locked in. Waiting for the next step.</p>}
       {room.phase === 'discussion' && <p>Roundtable discussion</p>}
       {room.winner && <h2>{room.winner} win</h2>}
       <details><summary>Private rejoin code</summary><code>{token}</code></details>
