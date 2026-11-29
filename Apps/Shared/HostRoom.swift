@@ -66,6 +66,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     func start() { perform { try game.start(now: Date()) } }
     func lobby() { perform { try game.returnToLobby(now: Date()) } }
+    func endDiscussion() { perform { try game.endDiscussion(now: Date()) } }
     func pause() { perform { try game.pause(now: Date()) } }
     func resume() { perform { try game.resume(now: Date()) } }
 
@@ -97,7 +98,11 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             let outcome = latest.victim.map { "\(name($0)) was killed." } ?? (opening ? "The opening poll is in." : "Everyone survived.")
             let prompt = latest.speaker.map { "\(name($0)), who are you watching and why?" } ?? "Who are you watching and why?"
             speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)", advance: true)
-        case .discussion: warned = false
+        case .discussion: warned = false; speak("Discuss your suspicions together. The host will open the banishment vote when you are ready.")
+        case .suspicion: speak("Make your private opening poll choice. This does not eliminate anyone.")
+        case .firstChoice: speak("Read your private instructions and lock in your choice.")
+        case .finalChoice: speak("Confirm or change your private choice, then lock it in.")
+        case .speaker: speak("Choose who should start the discussion, or select no preference.")
         case .ballot: speak("Discussion is over. Cast your banishment vote.")
         case .runoff: speak("The vote tied. Cast your runoff vote.")
         case .result:
