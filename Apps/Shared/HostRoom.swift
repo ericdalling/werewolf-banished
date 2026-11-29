@@ -85,6 +85,8 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
 
     func start() { perform { try game.start(now: Date()) } }
     func lobby() { perform { try game.returnToLobby(now: Date()); recoveryRequests.removeAll(); recoveryResults.removeAll() } }
+    func excuseMissingAction(_ id: Int) { perform { try game.excuseMissingAction(for: id) } }
+    func continueReveal() { perform { try game.narrationFinished(revision: game.revision, now: Date()) } }
     func endDiscussion() { perform { try game.endDiscussion(now: Date()) } }
     func pause() { perform { try game.pause(now: Date()) } }
     func resume() { perform { try game.resume(now: Date()) } }
@@ -113,10 +115,10 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         lastPhase = latest.phase
         switch latest.phase {
         case .announcement:
-            let opening = latest.round == 1 && latest.seats.count == 4
+            let opening = false
             let outcome = latest.victim.map { "\(name($0)) was killed." } ?? (opening ? "The opening poll is in." : "Everyone survived.")
             let prompt = latest.speaker.map { "\(name($0)), who are you watching and why?" } ?? "Who are you watching and why?"
-            speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)", advance: true)
+            speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)")
         case .discussion: warned = false; speak("Discuss your suspicions together. The host will open the banishment vote when you are ready.")
         case .suspicion: speak("Make your private opening poll choice. This does not eliminate anyone.")
         case .firstChoice: speak("Read your private instructions and lock in your choice.")
@@ -129,7 +131,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 ?? (latest.winner != nil ? latest.victim.map { "\(name($0)) was killed." } : nil)
                 ?? "Nobody was banished."
             let winner = latest.winner.map { $0 == .werewolves ? " The Werewolves win." : " The Loyalists win." } ?? ""
-            speak(result + winner, advance: true)
+            speak(result + winner)
         case .finished: break
         default: cue = ""
         }
