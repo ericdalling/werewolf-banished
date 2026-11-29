@@ -11,6 +11,10 @@ let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
     if let action = try? String(contentsOf: command, encoding: .utf8) {
         try? FileManager.default.removeItem(at: command)
         if action == "start" { room.start() }
+        if action == "continue" { room.continueReveal() }
+        if action == "vote" { room.endDiscussion() }
+        if action == "approve", let request = room.recoveryRequests.first { room.decideRecovery(request, approve: true) }
+        if action == "deny", let request = room.recoveryRequests.first { room.decideRecovery(request, approve: false) }
     }
     do {
         let data = try JSONEncoder().encode(Snapshot(room: room.view, cue: room.cue))
