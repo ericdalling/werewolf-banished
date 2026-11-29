@@ -27,6 +27,27 @@ final class GameTests: XCTestCase {
         try game.narrationFinished(revision: game.revision, now: now)
     }
 
+    func testUntimedActionsWaitForEveryLivingSeat() throws {
+        var game = Game(timedActions: false)
+        let seats = try (1...6).map { try game.join("Player \($0)") }
+        try game.start(now: now)
+        let reveal = game.revision
+        for seat in seats { try game.acknowledge(seat, revision: reveal, now: now) }
+        XCTAssertEqual(game.phase, .suspicion)
+        XCTAssertNil(game.deadline)
+        let revision = game.revision
+        for seat in seats.dropLast() {
+            try game.submit(seat, revision: revision, target: 0, now: now)
+        }
+        game.tick(now: now.addingTimeInterval(3600))
+        XCTAssertEqual(game.revision, revision)
+        try game.submit(seats.last!, revision: revision, target: 0, now: now)
+        game.tick(now: now.addingTimeInterval(3601))
+        XCTAssertEqual(game.phase, .firstChoice)
+        XCTAssertNil(game.deadline)
+        XCTAssertThrowsError(try game.submit(seats[0], revision: revision, target: 0, now: now))
+    }
+
     func testRoleCounts() throws {
         for count in [0, 3, 5, 21] { XCTAssertThrowsError(try Game.roles(for: count)) }
         for count in [4] + Array(6...20) {
