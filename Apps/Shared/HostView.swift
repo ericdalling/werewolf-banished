@@ -80,6 +80,7 @@ struct HostView: View {
                     Button("Start game") { host.start() }
                         .disabled((try? Game.roles(for: host.view.seats.count)) == nil)
                 }
+                if [.announcement, .result].contains(host.view.phase) { Button("Continue") { host.continueReveal() } }
                 if host.view.phase == .discussion { Button("Open banishment vote") { host.endDiscussion() } }
                 if host.view.paused { Button("Resume") { host.resume() } }
                 else if host.view.deadline != nil { Button("Pause") { host.pause() } }
@@ -106,6 +107,9 @@ struct HostView: View {
             ForEach(host.view.seats, id: \.id) { seat in
                 VStack(alignment: .leading) {
                     Text(host.name(seat.id)).strikethrough(!seat.alive)
+                    if seat.alive && [.firstChoice, .finalChoice, .suspicion, .speaker, .ballot, .runoff].contains(host.view.phase) {
+                        Button("Excuse missing action") { host.excuseMissingAction(seat.id) }
+                    }
                     if let role = host.view.roles?[seat.id] { Text(role.rawValue.capitalized).font(.caption) }
                 }
             }
