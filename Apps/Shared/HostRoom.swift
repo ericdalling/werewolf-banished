@@ -10,7 +10,26 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var joinURL: URL?
     let roomCode = String(Int.random(in: 1000...9999))
 
+    struct RecoveryRequest: Identifiable {
+        let id: UUID
+        let seat: Int
+    }
+    @Published private(set) var recoveryRequests: [RecoveryRequest] = []
+    private var recoveryResults: [UUID: String] = [:]
     private var game = Game()
+
+    func decideRecovery(_ request: RecoveryRequest, approve: Bool) {
+        guard recoveryRequests.contains(where: { $0.id == request.id }) else { return }
+        recoveryRequests.removeAll { $0.id == request.id }
+        if approve, let token = try? game.replaceCredential(for: request.seat) {
+            recoveryResults[request.id] = token.uuidString
+            // Invalidate other pending requests for this seat.
+            for other in recoveryRequests where other.seat == request.seat {
+                recoveryResults[other.id] = "denied"
+            }
+            recoveryRequests.removeAll { $0.seat == request.seat }
+        } else { recoveryResults[request.id] = "denied" }
+    }
     private var server: RoomServer?
     private let narrator = AVSpeechSynthesizer()
     private var narration: (AVSpeechUtterance, Int)?
@@ -65,7 +84,10 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func start() { perform { try game.start(now: Date()) } }
-    func lobby() { perform { try game.returnToLobby(now: Date()) } }
+    func lobby() { perform { try game.returnToLobby(now: Date()); recoveryRequests.removeAll(); recoveryResults.removeAll() } }
+    func excuseMissingAction(_ id: Int) { perform { try game.excuseMissingAction(for: id) } }
+    func continueReveal() { perform { try game.narrationFinished(revision: game.revision, now: Date()) } }
+    func endDiscussion() { perform { try game.endDiscussion(now: Date()) } }
     func pause() { perform { try game.pause(now: Date()) } }
     func resume() { perform { try game.resume(now: Date()) } }
 
@@ -93,11 +115,15 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         lastPhase = latest.phase
         switch latest.phase {
         case .announcement:
-            let opening = latest.round == 1 && latest.seats.count == 4
+            let opening = false
             let outcome = latest.victim.map { "\(name($0)) was killed." } ?? (opening ? "The opening poll is in." : "Everyone survived.")
             let prompt = latest.speaker.map { "\(name($0)), who are you watching and why?" } ?? "Who are you watching and why?"
-            speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)", advance: true)
-        case .discussion: warned = false
+            speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)")
+        case .discussion: warned = false; speak("Discuss your suspicions together. The host will open the banishment vote when you are ready.")
+        case .suspicion: speak("Make your private opening poll choice. This does not eliminate anyone.")
+        case .firstChoice: speak("Read your private instructions and lock in your choice.")
+        case .finalChoice: speak("Confirm or change your private choice, then lock it in.")
+        case .speaker: speak("Choose who should start the discussion, or select no preference.")
         case .ballot: speak("Discussion is over. Cast your banishment vote.")
         case .runoff: speak("The vote tied. Cast your runoff vote.")
         case .result:
@@ -105,7 +131,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 ?? (latest.winner != nil ? latest.victim.map { "\(name($0)) was killed." } : nil)
                 ?? "Nobody was banished."
             let winner = latest.winner.map { $0 == .werewolves ? " The Werewolves win." : " The Loyalists win." } ?? ""
-            speak(result + winner, advance: true)
+            speak(result + winner)
         case .finished: break
         default: cue = ""
         }
@@ -147,6 +173,8 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let name: String?
         let revision: Int?
         let target: Int?
+        let seat: Int?
+        let recoveryID: UUID?
     }
 
     private func route(_ method: String, _ path: String, _ body: Data) -> (Int, String, Data) {
@@ -172,11 +200,27 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 publish()
                 return json(["token": token.uuidString])
             }
-            guard let token = input.token else { throw GameError.unavailable }
-            if resource == "/api/recover" {
-                _ = try game.playerView(token)
-                return json(["token": token.uuidString])
+            if resource == "/api/recovery-seats" {
+                guard input.roomCode == roomCode else { throw GameError.unavailable }
+                return json(game.publicView.seats.map { ["id": String($0.id), "name": $0.name] })
             }
+            if resource == "/api/recovery-request" {
+                guard input.roomCode == roomCode, let seat = input.seat,
+                      game.publicView.seats.contains(where: { $0.id == seat }),
+                      recoveryRequests.count < 40 else { throw GameError.unavailable }
+                let id = UUID()
+                recoveryRequests.append(RecoveryRequest(id: id, seat: seat))
+                return json(["id": id.uuidString])
+            }
+            if resource == "/api/recovery-status" {
+                guard let id = input.recoveryID else { throw GameError.unavailable }
+                if let result = recoveryResults[id] {
+                    return json(result == "denied" ? ["status": "denied"] : ["status": "approved", "token": result])
+                }
+                guard recoveryRequests.contains(where: { $0.id == id }) else { throw GameError.unavailable }
+                return json(["status": "pending"])
+            }
+            guard let token = input.token else { throw GameError.unavailable }
             if resource == "/api/action", let revision = input.revision {
                 if let target = input.target { try game.submit(token, revision: revision, target: target, now: Date()) }
                 else { try game.acknowledge(token, revision: revision, now: Date()) }

@@ -85,9 +85,16 @@ public struct Game {
     private var winner: Allegiance?
     private var pausedRemaining: TimeInterval?
     private let chooseIndex: (Int) -> Int
+    private let timedActions: Bool
 
-    public init() { chooseIndex = { Int.random(in: 0..<$0) } }
-    init(chooseIndex: @escaping (Int) -> Int) { self.chooseIndex = chooseIndex }
+    public init(timedActions: Bool = false) {
+        self.timedActions = timedActions
+        chooseIndex = { Int.random(in: 0..<$0) }
+    }
+    init(chooseIndex: @escaping (Int) -> Int, timedActions: Bool = true) {
+        self.chooseIndex = chooseIndex
+        self.timedActions = timedActions
+    }
 
     public static func roles(for count: Int) throws -> [Role] {
         if count == 4 { return [.werewolf, .loyalist, .loyalist, .loyalist] }
@@ -106,6 +113,14 @@ public struct Game {
         let id = seats.count + 1
         let token = UUID()
         seats.append(Seat(id: id, name: name))
+        credentials[token] = id
+        return token
+    }
+
+    public mutating func replaceCredential(for id: Int) throws -> UUID {
+        guard seats.contains(where: { $0.id == id }) else { throw GameError.unavailable }
+        credentials = credentials.filter { $0.value != id }
+        let token = UUID()
         credentials[token] = id
         return token
     }
@@ -142,12 +157,12 @@ public struct Game {
         guard self.revision == revision else { throw GameError.stale }
         guard phase == .reveal, let id = credentials[token] else { throw GameError.unavailable }
         ready.insert(id)
-        if ready.count == seats.count { transition(.suspicion, now: now, seconds: 8) }
+        if ready.count == seats.count { transition(timedActions ? .suspicion : .firstChoice, now: now, seconds: timedActions ? 8 : 10) }
     }
 
     public mutating func submit(_ token: UUID, revision: Int, target: Int, now: Date) throws {
         guard self.revision == revision else { throw GameError.stale }
-        guard pausedRemaining == nil, let deadline, now < deadline,
+        guard pausedRemaining == nil, (!timedActions || deadline.map { now < $0 } == true),
               let id = credentials[token] else { throw GameError.unavailable }
         if let previous = actions[phase]?[id] {
             guard previous == target else { throw GameError.alreadySubmitted }
@@ -182,20 +197,41 @@ public struct Game {
             else {
                 round += 1
                 resetRound()
-                transition(.suspicion, now: now, seconds: 8)
+                transition(timedActions ? .suspicion : .firstChoice, now: now, seconds: timedActions ? 8 : 10)
             }
         default: throw GameError.unavailable
         }
     }
 
     public mutating func tick(now: Date) {
-        guard let deadline, deadline <= now else { return }
+        guard pausedRemaining == nil else { return }
+        if timedActions {
+            guard let deadline, deadline <= now else { return }
+        } else {
+            guard [.suspicion, .firstChoice, .finalChoice, .speaker, .ballot, .runoff].contains(phase) else { return }
+            guard living.allSatisfy({ targets(for: $0).isEmpty || actions[phase]?[$0] != nil }) else { return }
+        }
+        advancePhase(now: now)
+    }
+
+    public mutating func excuseMissingAction(for id: Int) throws {
+        guard !timedActions, living.contains(id), targets(for: id).contains(0), actions[phase]?[id] == nil else { throw GameError.unavailable }
+        actions[phase, default: [:]][id] = 0
+    }
+
+    public mutating func endDiscussion(now: Date) throws {
+        guard phase == .discussion, pausedRemaining == nil else { throw GameError.unavailable }
+        transition(.ballot, now: now, seconds: ballotSeconds)
+    }
+
+    private mutating func advancePhase(now: Date) {
         switch phase {
         case .suspicion:
-            if seats.count == 4 && round == 1 { announce(now: now, attack: false) }
+            if !timedActions { transition(.speaker, now: now, seconds: 10) }
+            else if seats.count == 4 && round == 1 { announce(now: now, attack: false) }
             else { transition(.firstChoice, now: now, seconds: 10) }
         case .firstChoice: transition(.finalChoice, now: now, seconds: 12)
-        case .finalChoice: transition(.speaker, now: now, seconds: 10)
+        case .finalChoice: transition(timedActions ? .speaker : .suspicion, now: now, seconds: timedActions ? 10 : 8)
         case .speaker: announce(now: now, attack: true)
         case .discussion: transition(.ballot, now: now, seconds: ballotSeconds)
         case .ballot, .runoff: resolveBallot(now: now)
@@ -235,13 +271,13 @@ public struct Game {
             return phase == .ballot && roles[id] == .holdout && holdoutBanished && !holdoutSpent ? living : []
         }
         switch phase {
-        case .suspicion, .ballot: return others
-        case .runoff: return others.filter { runoff.contains($0) }
+        case .suspicion, .ballot: return others + (timedActions ? [] : [0])
+        case .runoff: return others.filter { runoff.contains($0) } + (timedActions ? [] : [0])
         case .speaker: return others + [0]
         case .firstChoice, .finalChoice:
-            if roles[id]?.isWerewolf == true { return living.filter { roles[$0]?.isWerewolf == false } }
-            if roles[id] == .protector { return living.filter { $0 != shields[id] } }
-            return others
+            if roles[id]?.isWerewolf == true { return living.filter { roles[$0]?.isWerewolf == false } + (timedActions ? [] : [0]) }
+            if roles[id] == .protector { return living.filter { $0 != shields[id] } + (timedActions ? [] : [0]) }
+            return others + (timedActions ? [] : [0])
         default: return []
         }
     }
@@ -249,7 +285,7 @@ public struct Game {
     private mutating func transition(_ phase: Phase, now: Date, seconds: TimeInterval? = nil) {
         self.phase = phase
         revision += 1
-        deadline = seconds.map { now.addingTimeInterval($0) }
+        deadline = timedActions ? seconds.map { now.addingTimeInterval($0) } : nil
         pausedRemaining = nil
     }
 
@@ -283,7 +319,7 @@ public struct Game {
             let pack = living.filter { roles[$0]?.isWerewolf == true }
             let leaders = leaders(tally(pack.compactMap { finalChoice($0) }))
             let protectors = living.filter { roles[$0] == .protector }
-            shields = Dictionary(uniqueKeysWithValues: protectors.compactMap { id in finalChoice(id).map { (id, $0) } })
+            shields = Dictionary(uniqueKeysWithValues: protectors.compactMap { id in finalChoice(id).flatMap { $0 == 0 ? nil : (id, $0) } })
             if !leaders.isEmpty {
                 let target = leaders[chooseIndex(leaders.count)]
                 if !shields.values.contains(target) {

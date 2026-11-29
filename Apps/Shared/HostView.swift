@@ -54,6 +54,15 @@ struct HostView: View {
             }
             if host.view.paused { Text("Paused") }
             if host.view.phase == .reveal { Text("\(host.view.readyCount) ready") }
+            ForEach(host.recoveryRequests) { request in
+                VStack(alignment: .leading) {
+                    Text("Reconnect request: \(host.name(request.seat))")
+                    HStack {
+                        Button("Approve") { host.decideRecovery(request, approve: true) }
+                        Button("Deny") { host.decideRecovery(request, approve: false) }
+                    }
+                }
+            }
             roster
             if !host.view.suspicion.isEmpty {
                 Text("Suspicion · \(host.view.suspicion.reduce(0) { $0 + $1.count }) picks")
@@ -71,6 +80,8 @@ struct HostView: View {
                     Button("Start game") { host.start() }
                         .disabled((try? Game.roles(for: host.view.seats.count)) == nil)
                 }
+                if [.announcement, .result].contains(host.view.phase) { Button("Continue") { host.continueReveal() } }
+                if host.view.phase == .discussion { Button("Open banishment vote") { host.endDiscussion() } }
                 if host.view.paused { Button("Resume") { host.resume() } }
                 else if host.view.deadline != nil { Button("Pause") { host.pause() } }
                 if host.view.phase == .finished {
@@ -96,6 +107,9 @@ struct HostView: View {
             ForEach(host.view.seats, id: \.id) { seat in
                 VStack(alignment: .leading) {
                     Text(host.name(seat.id)).strikethrough(!seat.alive)
+                    if seat.alive && [.firstChoice, .finalChoice, .suspicion, .speaker, .ballot, .runoff].contains(host.view.phase) {
+                        Button("Excuse missing action") { host.excuseMissingAction(seat.id) }
+                    }
                     if let role = host.view.roles?[seat.id] { Text(role.rawValue.capitalized).font(.caption) }
                 }
             }
