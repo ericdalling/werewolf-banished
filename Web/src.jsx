@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import './style.css'
 
 const key = 'banished-seat:' + (new URLSearchParams(location.search).get('room') || 'manual')
+const stepLabels = { firstChoice: 'Night · Step 1 of 4', finalChoice: 'Night · Step 2 of 4', suspicion: 'Night · Step 3 of 4', speaker: 'Night · Step 4 of 4', ballot: 'Village · Banishment ballot', runoff: 'Village · Runoff ballot' }
 const phaseLabels = {
   suspicion: 'Who do you suspect?',
   speaker: 'Who should speak first?',
@@ -69,7 +70,8 @@ function Controller() {
   const [error, setError] = useState('')
   const [connection, setConnection] = useState('')
   const [busy, setBusy] = useState(false)
-  const [selection, setSelection] = useState(null)
+  const [selection, setSelection] = useState(() => { try { return JSON.parse(sessionStorage.getItem(key + ':selection')) } catch { return null } })
+  useEffect(() => { if (selection) sessionStorage.setItem(key + ':selection', JSON.stringify(selection)); else sessionStorage.removeItem(key + ':selection') }, [selection])
   const room = view?.room
   const selected = selection?.revision === room?.revision ? selection.target : null
   const name = id => id === 0 ? 'No preference' : room?.seats.find(seat => seat.id === id)?.name
@@ -194,7 +196,7 @@ function Controller() {
         {view.role === 'decoy' && <p>Once per game, your speaker suggestion directs the opening question.</p>}
         {view.canAct && <button disabled={busy} onClick={() => submit(null)}>Ready</button>}
       </>}
-      {title && <><p>Private role: {view.role} · Round {room.round} · {room.phase}</p><h2>{title}</h2><p>{action.detail}</p></>}
+      {title && <><p>Private role: {view.role} · Round {room.round} · {stepLabels[room.phase]}</p><p>{roleHelp[view.role]}</p><h2>{title}</h2><p>{action.detail}</p><p>Your individual selection is private. Choose an available option, then lock it in. {view.targets.includes(0) ? 'You may choose no preference or abstain.' : 'Choose one eligible player.'}</p></>}
       {room.phase === 'finalChoice' && Object.keys(view.firstPicks).length > 0 && <p>
         First picks: {Object.entries(view.firstPicks).map(([id, target]) => name(Number(id)) + ' → ' + name(target)).join(', ')}
       </p>}
