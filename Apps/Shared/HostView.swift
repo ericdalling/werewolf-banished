@@ -71,6 +71,7 @@ struct HostView: View {
                     Button("Start game") { host.start() }
                         .disabled((try? Game.roles(for: host.view.seats.count)) == nil)
                 }
+                if host.view.phase == .discussion { Button("Open banishment vote") { host.endDiscussion() } }
                 if host.view.paused { Button("Resume") { host.resume() } }
                 else if host.view.deadline != nil { Button("Pause") { host.pause() } }
                 if host.view.phase == .finished {
