@@ -108,7 +108,12 @@ try {
     assert.equal((await phase('suspicion')).room.seats.length, 6)
     await pick(victim, attacker.name)
     await phase('firstChoice')
+    await Promise.all([
+      attacker.tab.getByRole('heading', { name: 'Choose an attack target' }).waitFor(),
+      protector.tab.getByRole('heading', { name: 'Choose a player to shield' }).waitFor(),
+    ])
     await Promise.all([pick(attacker, victim.name), pick(protector, protector.name)])
+    await Promise.all([attacker, protector].map(seat => seat.tab.getByText('Choice submitted').waitFor()))
     await phase('finalChoice')
     await attacker.tab.getByText(/First picks:/).waitFor()
     assert.equal(await protector.tab.getByText(/First picks:/).count(), 0)
