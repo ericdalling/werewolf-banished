@@ -54,6 +54,15 @@ struct HostView: View {
             }
             if host.view.paused { Text("Paused") }
             if host.view.phase == .reveal { Text("\(host.view.readyCount) ready") }
+            ForEach(host.recoveryRequests) { request in
+                VStack(alignment: .leading) {
+                    Text("Reconnect request: \(host.name(request.seat))")
+                    HStack {
+                        Button("Approve") { host.decideRecovery(request, approve: true) }
+                        Button("Deny") { host.decideRecovery(request, approve: false) }
+                    }
+                }
+            }
             roster
             if !host.view.suspicion.isEmpty {
                 Text("Suspicion · \(host.view.suspicion.reduce(0) { $0 + $1.count }) picks")
