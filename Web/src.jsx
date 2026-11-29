@@ -62,6 +62,9 @@ function mergeView(current, next) {
 
 function Controller() {
   const [token, setToken] = useState(() => localStorage.getItem(key) || '')
+  const [recoverySeats, setRecoverySeats] = useState(null)
+  const [recoveryID, setRecoveryID] = useState('')
+  const [roomCode, setRoomCode] = useState(() => new URLSearchParams(location.search).get('room') || '')
   const [view, setView] = useState(null)
   const [error, setError] = useState('')
   const [connection, setConnection] = useState('')
@@ -71,6 +74,8 @@ function Controller() {
   const selected = selection?.revision === room?.revision ? selection.target : null
   const name = id => id === 0 ? 'No preference' : room?.seats.find(seat => seat.id === id)?.name
   const selectToken = value => {
+    setRecoveryID('')
+    setRecoverySeats(null)
     if (value) localStorage.setItem(key, value)
     else localStorage.removeItem(key)
     setView(null)
@@ -99,15 +104,44 @@ function Controller() {
     return () => { active = false; clearTimeout(timer) }
   }, [token])
 
+  useEffect(() => {
+    if (!recoveryID) return
+    let active = true
+    let timer
+    async function pollRecovery() {
+      try {
+        const result = await request('recovery-status', { recoveryID })
+        if (!active) return
+        if (result.status === 'approved') { selectToken(result.token); setError(''); return }
+        if (result.status === 'denied') { setRecoveryID(''); setError('The host declined your request.'); return }
+      } catch (failure) { if (active) setError(failure.message) }
+      if (active) timer = setTimeout(pollRecovery, 1000)
+    }
+    pollRecovery()
+    return () => { active = false; clearTimeout(timer) }
+  }, [recoveryID])
+
+  async function findSeat() {
+    try { setRecoverySeats(await request('recovery-seats', { roomCode })); setError('') }
+    catch (failure) { setError(failure.message) }
+  }
+
+  async function recoverSeat(seat) {
+    setBusy(true)
+    try {
+      const result = await request('recovery-request', { roomCode, seat: Number(seat) })
+      setRecoveryID(result.id)
+      setError('')
+    } catch (failure) { setError(failure.message) }
+    finally { setBusy(false) }
+  }
+
   async function join(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
     setBusy(true)
     try {
-      const rejoin = String(form.get('rejoin')).trim()
-      const result = rejoin
-        ? await request('recover', { token: rejoin })
-        : await request('join', { name: form.get('name'), roomCode: form.get('roomCode') })
+      const result = await request('join', { name: form.get('name'), roomCode })
       selectToken(result.token)
       setError('')
     } catch (failure) {
@@ -133,11 +167,13 @@ function Controller() {
   if (!token) return <main>
     <h1>Werewolf: Banished</h1>
     <form onSubmit={join}>
-      <label>Room code<input name="roomCode" defaultValue={new URLSearchParams(location.search).get('room') || ''} /></label>
+      <label>Room code<input name="roomCode" value={roomCode} onChange={event => setRoomCode(event.target.value)} /></label>
       <label>Display name<input name="name" maxLength="40" /></label>
-      <label>Private rejoin code<input name="rejoin" autoComplete="off" /></label>
-      <button disabled={busy}>Join or rejoin</button>
+      <button disabled={busy || !!recoveryID}>Join game</button>
     </form>
+    {!recoveryID && <button disabled={busy} onClick={findSeat}>Rejoin existing seat</button>}
+    {!recoveryID && recoverySeats?.map(seat => <button key={seat.id} disabled={busy} onClick={() => recoverSeat(seat.id)}>{seat.name}</button>)}
+    {recoveryID && <p role="status">Waiting for the host to approve your reconnection.</p>}
     {error && <p role="alert">{error}</p>}
   </main>
 
@@ -167,7 +203,7 @@ function Controller() {
       {view.submitted && <p role="status">Choice locked in. Waiting for the next step.</p>}
       {room.phase === 'discussion' && <p>Roundtable discussion</p>}
       {room.winner && <h2>{room.winner} win</h2>}
-      <details><summary>Private rejoin code</summary><code>{token}</code></details>
+      <p>To reconnect, scan the host QR code again.</p>
     </>}
     {error && <p role="alert">{error}</p>}
     {connection && <button onClick={() => selectToken('')}>Back to join</button>}
