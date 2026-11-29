@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import './style.css'
 
-const key = 'banished-seat'
+const key = 'banished-seat:' + (new URLSearchParams(location.search).get('room') || 'manual')
 const phaseLabels = {
   suspicion: 'Who do you suspect?',
   speaker: 'Who should speak first?',
@@ -177,13 +177,15 @@ function Controller() {
     {error && <p role="alert">{error}</p>}
   </main>
 
-  const action = view ? actionHelp(room.phase, view.role) : null
+  const eliminated = view && room.seats.find(seat => seat.id === view.id)?.alive === false
+  const action = view && (!eliminated || view.canAct) ? actionHelp(room.phase, view.role) : null
   const title = action?.title
 
   return <main>
     <h1>Werewolf: Banished</h1>
     {connection && <p role="status">{connection}</p>}
     {room?.paused ? <p>Game paused</p> : view && <>
+      {eliminated && <section role="status"><h2>{room.victim === view.id ? 'You were killed' : room.banished === view.id ? 'You were banished' : 'You are a spectator'}</h2><p>{view.canAct ? 'Your remaining special ability is available below.' : 'Watch the rest of the game. You no longer need to vote.'}</p></section>}
       {room.phase === 'lobby' && <p>Waiting for the host</p>}
       {room.phase === 'reveal' && <>
         <h2>Your role is {view.role}</h2>
@@ -197,7 +199,7 @@ function Controller() {
         First picks: {Object.entries(view.firstPicks).map(([id, target]) => name(Number(id)) + ' → ' + name(target)).join(', ')}
       </p>}
       {title && !view.submitted && <div className="choices">
-        {view.targets.map(id => <button key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => setSelection({ revision: room.revision, target: id })}>{selected === id ? '✓ ' : ''}{id === 0 && room.phase !== 'speaker' ? 'Skip / abstain' : name(id)}</button>)}
+        {view.targets.map(id => <button key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => setSelection({ revision: room.revision, target: id })}>{id === 0 && room.phase !== 'speaker' ? 'Skip / abstain' : name(id)}</button>)}
         <button disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection} onClick={() => submit(selected)}>{action.button}</button>
       </div>}
       {view.submitted && <p role="status">Choice locked in. Waiting for the next step.</p>}
