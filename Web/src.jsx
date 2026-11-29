@@ -156,12 +156,12 @@ function Controller() {
         {view.role === 'decoy' && <p>Once per game, your speaker suggestion directs the opening question.</p>}
         {view.canAct && <button disabled={busy} onClick={() => submit(null)}>Ready</button>}
       </>}
-      {title && <><p>Private role: {view.role} · {room.phase}</p><h2>{title}</h2><p>{action.detail}</p></>}
+      {title && <><p>Private role: {view.role} · Round {room.round} · {room.phase}</p><h2>{title}</h2><p>{action.detail}</p></>}
       {room.phase === 'finalChoice' && Object.keys(view.firstPicks).length > 0 && <p>
         First picks: {Object.entries(view.firstPicks).map(([id, target]) => name(Number(id)) + ' → ' + name(target)).join(', ')}
       </p>}
       {title && !view.submitted && <div className="choices">
-        {view.targets.map(id => <button key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => setSelection({ revision: room.revision, target: id })}>{selected === id ? '✓ ' : ''}{name(id)}</button>)}
+        {view.targets.map(id => <button key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => setSelection({ revision: room.revision, target: id })}>{selected === id ? '✓ ' : ''}{id === 0 && room.phase !== 'speaker' ? 'Skip / abstain' : name(id)}</button>)}
         <button disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection} onClick={() => submit(selected)}>{action.button}</button>
       </div>}
       {view.submitted && <p role="status">Choice locked in. Waiting for the next step.</p>}
