@@ -81,6 +81,48 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(game.phase, .finalChoice)
     }
 
+    func testUntimedAttackPrivacyAndRunoff() throws {
+        var game = Game(chooseIndex: { _ in 0 }, timedActions: false)
+        let tokens = try (1...6).map { try game.join("Player \($0)") }
+        try game.start(now: now)
+        for token in tokens { try game.acknowledge(token, revision: game.revision, now: now) }
+        let wolf = try XCTUnwrap(tokens.first { try game.playerView($0).role == .werewolf })
+        let victim = try XCTUnwrap(tokens.first { try game.playerView($0).role == .loyalist })
+        let victimID = try game.playerView(victim).id
+        let wolfID = try game.playerView(wolf).id
+        for expected in [Phase.firstChoice, .finalChoice, .suspicion, .speaker] {
+            XCTAssertEqual(game.phase, expected)
+            XCTAssertNil(game.publicView.roles)
+            XCTAssertNil(game.publicView.victim)
+            for token in tokens {
+                let view = try game.playerView(token)
+                if token != wolf { XCTAssertTrue(view.firstPicks.isEmpty); XCTAssertTrue(view.pack.isEmpty) }
+                let target = token == wolf && [.firstChoice, .finalChoice].contains(expected) ? victimID : 0
+                try game.submit(token, revision: game.revision, target: target, now: now)
+            }
+            game.tick(now: now)
+        }
+        XCTAssertEqual(game.phase, .announcement)
+        XCTAssertEqual(game.publicView.victim, victimID)
+        XCTAssertFalse(try game.playerView(victim).canAct)
+        try game.narrationFinished(revision: game.revision, now: now)
+        try game.endDiscussion(now: now)
+        let other = try XCTUnwrap(tokens.first { $0 != wolf && $0 != victim })
+        let otherID = try game.playerView(other).id
+        for token in tokens where token != victim {
+            let target = token == wolf ? otherID : token == other ? wolfID : 0
+            try game.submit(token, revision: game.revision, target: target, now: now)
+        }
+        game.tick(now: now)
+        XCTAssertEqual(game.phase, .runoff)
+        for token in tokens where token != victim {
+            try game.submit(token, revision: game.revision, target: token == wolf ? 0 : wolfID, now: now)
+        }
+        game.tick(now: now)
+        XCTAssertEqual(game.publicView.banished, wolfID)
+        XCTAssertEqual(game.publicView.winner, .loyalists)
+    }
+
     func testRoleCounts() throws {
         for count in [0, 3, 5, 21] { XCTAssertThrowsError(try Game.roles(for: count)) }
         for count in [4] + Array(6...20) {
