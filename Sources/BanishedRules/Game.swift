@@ -157,7 +157,7 @@ public struct Game {
         guard self.revision == revision else { throw GameError.stale }
         guard phase == .reveal, let id = credentials[token] else { throw GameError.unavailable }
         ready.insert(id)
-        if ready.count == seats.count { transition(.suspicion, now: now, seconds: 8) }
+        if ready.count == seats.count { transition(timedActions ? .suspicion : .firstChoice, now: now, seconds: timedActions ? 8 : 10) }
     }
 
     public mutating func submit(_ token: UUID, revision: Int, target: Int, now: Date) throws {
@@ -197,7 +197,7 @@ public struct Game {
             else {
                 round += 1
                 resetRound()
-                transition(.suspicion, now: now, seconds: 8)
+                transition(timedActions ? .suspicion : .firstChoice, now: now, seconds: timedActions ? 8 : 10)
             }
         default: throw GameError.unavailable
         }
@@ -214,6 +214,11 @@ public struct Game {
         advancePhase(now: now)
     }
 
+    public mutating func excuseMissingAction(for id: Int) throws {
+        guard !timedActions, living.contains(id), targets(for: id).contains(0), actions[phase]?[id] == nil else { throw GameError.unavailable }
+        actions[phase, default: [:]][id] = 0
+    }
+
     public mutating func endDiscussion(now: Date) throws {
         guard phase == .discussion, pausedRemaining == nil else { throw GameError.unavailable }
         transition(.ballot, now: now, seconds: ballotSeconds)
@@ -222,10 +227,11 @@ public struct Game {
     private mutating func advancePhase(now: Date) {
         switch phase {
         case .suspicion:
-            if seats.count == 4 && round == 1 { announce(now: now, attack: false) }
+            if !timedActions { transition(.speaker, now: now, seconds: 10) }
+            else if seats.count == 4 && round == 1 { announce(now: now, attack: false) }
             else { transition(.firstChoice, now: now, seconds: 10) }
         case .firstChoice: transition(.finalChoice, now: now, seconds: 12)
-        case .finalChoice: transition(.speaker, now: now, seconds: 10)
+        case .finalChoice: transition(timedActions ? .speaker : .suspicion, now: now, seconds: timedActions ? 10 : 8)
         case .speaker: announce(now: now, attack: true)
         case .discussion: transition(.ballot, now: now, seconds: ballotSeconds)
         case .ballot, .runoff: resolveBallot(now: now)
