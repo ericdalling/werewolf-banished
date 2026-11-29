@@ -8,7 +8,11 @@ permissions:
 jobs:
   play:
     runs-on: macos-26
-    timeout-minutes: 15
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [quick, standard]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -20,22 +24,18 @@ jobs:
         run: |
           npm install --no-save --package-lock=false playwright@1.58.2
           npx playwright install chromium
-      - name: Play Quick and Standard through the native host and browser controller
+      - name: Play a full match through the native host and browser controller
+        env:
+          MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/BanishedPlaytest.app"
           temp="$(mktemp -d)"
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string BanishedPlaytest" -c "Add :CFBundleIdentifier string com.ericdalling.werewolfbanished.playtest" -c "Add :CFBundlePackageType string APPL" "$app/Contents/Info.plist"
           cp -R Apps/Shared/ControllerWeb "$app/Contents/Resources/"
           swiftc Sources/BanishedRules/Game.swift Apps/Shared/RoomServer.swift Apps/Shared/HostRoom.swift Tests/BrowserPlaytest/main.swift -o "$app/Contents/MacOS/BanishedPlaytest"
-          for mode in quick standard; do
-            state="$temp/$mode"
-            mkdir "$state"
-            "$app/Contents/MacOS/BanishedPlaytest" "$state" &
-            host_pid=$!
-            trap 'kill "$host_pid" 2>/dev/null || true' EXIT
-            node Web/browser-playtest.mjs "$state" "$mode"
-            kill "$host_pid"
-            wait "$host_pid" || true
-            trap - EXIT
-          done
+          "$app/Contents/MacOS/BanishedPlaytest" "$temp" &
+          host_pid=$!
+          trap 'kill "$host_pid" 2>/dev/null || true' EXIT
+          node Web/browser-playtest.mjs "$temp" "$MODE"
