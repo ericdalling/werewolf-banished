@@ -48,6 +48,39 @@ final class GameTests: XCTestCase {
         XCTAssertThrowsError(try game.submit(seats[0], revision: revision, target: 0, now: now))
     }
 
+    func testCredentialReplacementPreservesLockedChoiceAndRevokesOldToken() throws {
+        var game = Game(timedActions: false)
+        let seats = try (1...4).map { try game.join("Player \($0)") }
+        try game.start(now: now)
+        for seat in seats { try game.acknowledge(seat, revision: game.revision, now: now) }
+        let original = try game.playerView(seats[0])
+        let target = try XCTUnwrap(original.targets.first)
+        try game.submit(seats[0], revision: game.revision, target: target, now: now)
+        let replacement = try game.replaceCredential(for: original.id)
+        XCTAssertThrowsError(try game.playerView(seats[0]))
+        let recovered = try game.playerView(replacement)
+        XCTAssertEqual(recovered.id, original.id)
+        XCTAssertEqual(recovered.role, original.role)
+        XCTAssertEqual(recovered.choice, target)
+        XCTAssertTrue(recovered.submitted)
+        XCTAssertFalse(recovered.canAct)
+        XCTAssertEqual(game.publicView.seats.count, 4)
+    }
+
+    func testHostExcusesOnlyUnsubmittedEligibleActions() throws {
+        var game = Game(timedActions: false)
+        let seats = try (1...4).map { try game.join("Player \($0)") }
+        try game.start(now: now)
+        for seat in seats { try game.acknowledge(seat, revision: game.revision, now: now) }
+        let id = try game.playerView(seats[0]).id
+        try game.excuseMissingAction(for: id)
+        XCTAssertTrue(try game.playerView(seats[0]).submitted)
+        XCTAssertThrowsError(try game.excuseMissingAction(for: id))
+        for seat in seats.dropFirst() { try game.submit(seat, revision: game.revision, target: 0, now: now) }
+        game.tick(now: now)
+        XCTAssertEqual(game.phase, .finalChoice)
+    }
+
     func testRoleCounts() throws {
         for count in [0, 3, 5, 21] { XCTAssertThrowsError(try Game.roles(for: count)) }
         for count in [4] + Array(6...20) {
