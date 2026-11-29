@@ -28,6 +28,15 @@ async function request(path, body) {
   return data
 }
 
+function mergeView(current, next) {
+  if (!current) return next
+  if (current.room.revision > next.room.revision) return current
+  if (current.room.revision === next.room.revision && current.submitted && !next.submitted) {
+    return { ...next, submitted: true, canAct: false, choice: current.choice }
+  }
+  return next
+}
+
 function Controller() {
   const [token, setToken] = useState(() => localStorage.getItem(key) || '')
   const [view, setView] = useState(null)
@@ -51,7 +60,7 @@ function Controller() {
       try {
         const next = await request('view', { token })
         if (active) {
-          setView(current => current && current.room.revision > next.room.revision ? current : next)
+          setView(current => mergeView(current, next))
           setConnection('')
         }
       } catch (failure) {
@@ -86,7 +95,7 @@ function Controller() {
     setBusy(true)
     try {
       const next = await request('action', { token, revision: room.revision, target })
-      setView(current => current && current.room.revision > next.room.revision ? current : next)
+      setView(current => mergeView(current, next))
       setError('')
     } catch (failure) {
       setError(failure.message)

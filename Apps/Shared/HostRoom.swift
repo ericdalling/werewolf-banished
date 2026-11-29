@@ -102,7 +102,8 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         case .runoff: speak("The vote tied. Cast your runoff vote.")
         case .result:
             let result = latest.banished.map { "\(name($0)) was banished. They were \(latest.allegiance == .werewolves ? "a Werewolf" : "a Loyalist")." }
-                ?? latest.victim.map { "\(name($0)) was killed." } ?? "Nobody was banished."
+                ?? (latest.winner != nil ? latest.victim.map { "\(name($0)) was killed." } : nil)
+                ?? "Nobody was banished."
             let winner = latest.winner.map { $0 == .werewolves ? " The Werewolves win." : " The Loyalists win." } ?? ""
             speak(result + winner, advance: true)
         case .finished: break
