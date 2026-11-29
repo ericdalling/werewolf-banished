@@ -117,6 +117,14 @@ public struct Game {
         return token
     }
 
+    public mutating func replaceCredential(for id: Int) throws -> UUID {
+        guard seats.contains(where: { $0.id == id }) else { throw GameError.unavailable }
+        credentials = credentials.filter { $0.value != id }
+        let token = UUID()
+        credentials[token] = id
+        return token
+    }
+
     public mutating func start(now: Date) throws {
         guard phase == .lobby || phase == .finished else { throw GameError.unavailable }
         let deck = try Self.roles(for: seats.count).shuffled()
