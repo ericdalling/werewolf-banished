@@ -7,3 +7,5 @@ The Swift host owns room state, rules, deadlines, votes, and private role views.
 Run `swift test` for the authoritative rules. Run `bash scripts/generate_controller.sh`, generate the branding catalogs as in Apple CI, and run `xcodegen generate` before building the iOS and tvOS targets. The JavaScript prototype under `mvp/` remains a historical reference and is outside the shipped controller.
 
 See [the roadmap](https://github.com/users/ericdalling/projects/3) and [physical playtest checklist](https://github.com/ericdalling/werewolf-banished/issues/3).
+
+The [storybook gameplay specification](docs/design/storybook-gameplay.md) and [UI storyboard](docs/design/Werewolf-Banished-UI-Storyboard.pdf) record the planned host and controller redesign.

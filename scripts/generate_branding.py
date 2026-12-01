@@ -5,7 +5,7 @@ from PIL import Image, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
 BRANDING = ROOT / "Assets/Branding"
-EMBLEM = BRANDING / "werewolf-banished-woodcut-emblem.png"
+ICON = BRANDING / "werewolf-banished-storybook-icon.png"
 COUNCIL = BRANDING / "lantern-council-under-the-wolf-moon.png"
 BACKGROUND = (24, 18, 15)
 INFO = {"author": "xcode", "version": 1}
@@ -16,8 +16,8 @@ def metadata(folder, **entries):
         json.dumps({**entries, "info": INFO}, indent=2) + "\n", encoding="utf-8"
     )
 
-with Image.open(EMBLEM) as source:
-    emblem = source.convert("RGBA")
+with Image.open(ICON) as source:
+    icon_art = source.convert("RGB")
 with Image.open(COUNCIL) as source:
     council = source.convert("RGB")
 
@@ -44,7 +44,7 @@ metadata(ios)
 icon = ios / "AppIcon.appiconset"
 metadata(icon, images=[{"filename": "AppIcon.png", "idiom": "universal",
                        "platform": "ios", "size": "1024x1024"}])
-composite(emblem, (1024, 1024)).save(icon / "AppIcon.png")
+composite(icon_art, (1024, 1024)).save(icon / "AppIcon.png")
 
 tv = ROOT / "Apps/TV/Branding.xcassets"
 metadata(tv)
@@ -53,9 +53,9 @@ assets = []
 
 def layers(width, height):
     size = (width, height)
-    background = Image.new("RGB", size, BACKGROUND)
+    background = Image.new("RGB", size, (31, 22, 70))
     foreground = Image.new("RGBA", size)
-    art, offset = place(emblem, (width, round(height * 0.90)))
+    art, offset = place(icon_art, (width, round(height * 0.90)))
     x, y = offset
     foreground.paste(art, (x, y + (height - round(height * 0.90)) // 2))
     return background, foreground
