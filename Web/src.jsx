@@ -293,6 +293,11 @@ function Controller() {
           </button>}
         {!view.submitted && <>
           <p>Choose privately, then lock in. You can change your selection until you lock it.</p>
+          <div className="lock-panel">
+            {selected !== null && <span>Selected · {name(selected)}</span>}
+            <button className="primary" disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection}
+              onClick={() => submit(selected)}>Lock In</button>
+          </div>
           <div className="choices">
             {view.targets.map(id => {
               const seat = room.seats.find(seat => seat.id === id)
@@ -301,11 +306,6 @@ function Controller() {
                   : 'Skip / abstain'}
               </button>
             })}
-          </div>
-          <div className="lock-panel">
-            {selected !== null && <span>Selected · {name(selected)}</span>}
-            <button className="primary" disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection}
-              onClick={() => submit(selected)}>Lock In</button>
           </div>
         </>}
       </section>}

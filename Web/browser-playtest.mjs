@@ -112,7 +112,7 @@ try {
       }
       return seat.tab.locator('section h2').innerText()
     }))
-    assert.equal(new Set(observations.filter(Boolean)).size, seats.length - 1)
+    assert.equal(new Set(observations.filter(Boolean)).size, seats.filter(seat => seat.role !== 'werewolf').length)
     await capture(loyalist.tab, '06-roundtable-clue')
     await capture(wolf.tab, '07-roundtable-wolf')
     await first.tab.getByText('Village profiles', { exact: true }).click()
@@ -153,6 +153,8 @@ try {
     await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).waitFor()
     await target(wolf, secondTarget.name).click()
     await packmate.tab.getByText(secondTarget.name + ': 1', { exact: true }).waitFor()
+    await button(packmate, 'Look Closer').click()
+    await packmate.tab.getByText('Only locked choices count toward the attack.', { exact: false }).waitFor()
     assert.equal(await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).count(), 0)
   }
   await capture(wolf.tab, '09-night-pack-picks')
@@ -206,6 +208,12 @@ try {
   const victim = invite.room.seats.find(seat => seat.id === invite.room.victim)?.name
   if (packmate) assert.ok([firstTarget.name, secondTarget.name].includes(victim))
   else assert.equal(victim, undefined)
+  if (victim) {
+    const eliminated = seats.find(seat => seat.name === victim)
+    await eliminated.tab.getByRole('heading', { name: 'You were eliminated overnight' }).waitFor()
+    assert.equal(await eliminated.tab.locator('.dawn-clue').count(), 0)
+    await capture(eliminated.tab, '14-overnight-elimination')
+  }
   const alive = seats.filter(seat => seat.name !== victim)
   const loyalists = alive.filter(seat => seat.role !== 'werewolf')
   await wolf.tab.getByRole('heading', { name: 'Would you like to open?' }).waitFor()
