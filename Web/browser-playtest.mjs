@@ -37,6 +37,7 @@ try {
   async function page(manual = false) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
     const tab = await context.newPage()
+    tab.on('pageerror', error => console.error(error))
     await tab.goto(manual ? root : root + '/?room=' + code)
     return tab
   }

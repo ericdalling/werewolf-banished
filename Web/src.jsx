@@ -125,10 +125,7 @@ function Controller() {
   }
 
   useEffect(() => {
-    const submit = target => act('action', target)
-  const choose = target => night ? act('night-pick', target) : setSelection({ revision: room.revision, target })
-
-  if (!token) return
+    if (!token) return
     let active = true
     let timer
     async function poll() {
@@ -209,6 +206,9 @@ function Controller() {
       setBusy(false)
     }
   }
+
+  const submit = target => act('action', target)
+  const choose = target => night ? act('night-pick', target) : setSelection({ revision: room.revision, target })
 
   if (!token) return <main>
     <header><span>Werewolf: Banished</span></header>
@@ -318,7 +318,11 @@ function Controller() {
         <summary>Village profiles</summary>
         <div className="profiles">{room.seats.map(seat => <Character key={seat.id} seat={seat} />)}</div>
       </details>}
-      {room.winner && <h2>{room.winner} win</h2>}
+      {room.winner && <section aria-label="Match winner">
+        {room.phase === 'finished' && <Illustration atlas="village-scenes" tile={5} columns={3} rows={2} wide />}
+        <h2>{room.winner === 'werewolves' ? 'Werewolves' : 'Loyalists'} win</h2>
+        {room.phase === 'finished' && <p>The host can start a rematch with the same players.</p>}
+      </section>}
       <p>To reconnect, scan the host QR code again.</p>
     </>}
     {error && <p role="alert">{error}</p>}

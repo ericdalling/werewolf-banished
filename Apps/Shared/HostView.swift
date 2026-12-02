@@ -4,7 +4,11 @@ import SwiftUI
 import UIKit
 
 struct HostView: View {
-    @StateObject private var host = HostRoom()
+    @StateObject private var host: HostRoom
+
+    init(host: HostRoom = HostRoom()) {
+        _host = StateObject(wrappedValue: host)
+    }
     @State private var roomQR: UIImage?
     private static let storyAtlases: [String: CGImage] = {
         let names = ["village-scenes", "village-portraits-01-10", "village-portraits-11-20"]
@@ -154,6 +158,9 @@ struct HostView: View {
             }
             if [.announcement, .discussion].contains(host.view.phase) {
                 storyImage("village-scenes", tile: 3, columns: 3, height: 185)
+            }
+            if host.view.phase == .finished {
+                storyImage("village-scenes", tile: 5, columns: 3, height: 185)
             }
             if !host.cue.isEmpty { Text(host.cue).font(.title2) }
             if host.view.paused { Text("Paused") }
