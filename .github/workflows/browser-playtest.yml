@@ -26,6 +26,7 @@ jobs:
           npx playwright install chromium
       - name: Play a full match through the native host and browser controller
         env:
+          PLAYTEST_SCREENSHOTS: ${{ runner.temp }}/opening-screens
           MODE: ${{ matrix.mode }}
         run: |
           set -euo pipefail
@@ -39,3 +40,8 @@ jobs:
           host_pid=$!
           trap 'kill "$host_pid" 2>/dev/null || true' EXIT
           node Web/browser-playtest.mjs "$temp" "$MODE"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: opening-screens-${{ matrix.mode }}
+          path: ${{ runner.temp }}/opening-screens

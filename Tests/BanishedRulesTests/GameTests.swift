@@ -12,7 +12,74 @@ final class GameTests: XCTestCase {
         try game.start(now: now)
         let revision = game.revision
         for seat in seats { try game.acknowledge(seat, revision: revision, now: now) }
+        try finishOpening(&game)
         return (game, seats)
+    }
+
+    private func finishOpening(_ game: inout Game) throws {
+        while game.phase == .introductions || game.phase == .openingRoundtable {
+            try game.continueOpening(revision: game.revision, now: now)
+        }
+    }
+
+    func testOpeningDealsPublicCharactersAndPrivateCluesAndRejectsStaleAdvancement() throws {
+        var game = Game()
+        let tokens = try (1...20).map { try game.join("Player \($0)") }
+        try game.start(now: now)
+        let revision = game.revision
+        let initial = try tokens.map(game.playerView)
+        XCTAssertEqual(Set(initial[0].room.seats.compactMap { $0.character?.id }).count, 20)
+        XCTAssertNil(game.publicView.roles)
+        XCTAssertTrue(initial.allSatisfy { $0.clue == nil })
+        let decoy = try XCTUnwrap(initial.first { $0.role == .decoy })
+        for view in initial {
+            if view.role == .werewolf { XCTAssertTrue(view.pack.contains(decoy.id)) }
+            if view.role?.isWerewolf == false { XCTAssertTrue(view.pack.isEmpty) }
+        }
+
+        for token in tokens {
+            try game.acknowledge(token, revision: revision, now: now)
+            try game.acknowledge(token, revision: revision, now: now)
+            let view = try game.playerView(token)
+            XCTAssertTrue(view.ready)
+            XCTAssertNil(view.role)
+            XCTAssertTrue(view.pack.isEmpty)
+        }
+        XCTAssertEqual(game.publicView.readyCount, 20)
+        for index in 0..<20 {
+            XCTAssertEqual(game.phase, .introductions)
+            XCTAssertEqual(game.publicView.introductionIndex, index)
+            let revision = game.revision
+            try game.continueOpening(revision: revision, now: now)
+            XCTAssertThrowsError(try game.continueOpening(revision: revision, now: now))
+        }
+        XCTAssertEqual(game.phase, .openingRoundtable)
+        XCTAssertNil(game.deadline)
+        XCTAssertNil(game.publicView.speaker)
+        XCTAssertNil(game.publicView.roles)
+        XCTAssertTrue(game.publicView.votes.isEmpty)
+        let publicJSON = String(decoding: try JSONEncoder().encode(game.publicView), as: UTF8.self)
+        XCTAssertFalse(publicJSON.contains("observation"))
+        XCTAssertFalse(publicJSON.contains("pack"))
+        XCTAssertFalse(publicJSON.contains("roles"))
+        let views = try tokens.map(game.playerView)
+        let clues = views.compactMap(\.clue)
+        XCTAssertEqual(clues.count, 15)
+        XCTAssertEqual(Set(clues.map(\.observation)).count, clues.count)
+        for (before, after) in zip(initial, views) {
+            XCTAssertEqual(after.clue != nil, before.role?.isWerewolf == false)
+            XCTAssertFalse(after.canAct)
+            XCTAssertTrue(after.targets.isEmpty)
+        }
+        let opening = game.revision
+        XCTAssertThrowsError(try game.submit(tokens[0], revision: opening, target: 2, now: now))
+        XCTAssertThrowsError(try game.endDiscussion(now: now))
+        game.tick(now: now.addingTimeInterval(3600))
+        XCTAssertEqual(game.revision, opening)
+        try game.continueOpening(revision: opening, now: now)
+        XCTAssertThrowsError(try game.continueOpening(revision: opening, now: now))
+        XCTAssertEqual(game.phase, .firstChoice)
+        XCTAssertTrue(try tokens.map(game.playerView).allSatisfy { $0.clue == nil })
     }
 
     private func expire(_ game: inout Game) throws {
@@ -33,6 +100,7 @@ final class GameTests: XCTestCase {
         try game.start(now: now)
         let reveal = game.revision
         for seat in seats { try game.acknowledge(seat, revision: reveal, now: now) }
+        try finishOpening(&game)
         XCTAssertEqual(game.phase, .firstChoice)
         XCTAssertNil(game.deadline)
         let revision = game.revision
@@ -53,6 +121,7 @@ final class GameTests: XCTestCase {
         let seats = try (1...4).map { try game.join("Player \($0)") }
         try game.start(now: now)
         for seat in seats { try game.acknowledge(seat, revision: game.revision, now: now) }
+        try finishOpening(&game)
         let original = try game.playerView(seats[0])
         let target = try XCTUnwrap(original.targets.first)
         try game.submit(seats[0], revision: game.revision, target: target, now: now)
@@ -72,6 +141,7 @@ final class GameTests: XCTestCase {
         let seats = try (1...4).map { try game.join("Player \($0)") }
         try game.start(now: now)
         for seat in seats { try game.acknowledge(seat, revision: game.revision, now: now) }
+        try finishOpening(&game)
         let id = try game.playerView(seats[0]).id
         try game.excuseMissingAction(for: id)
         XCTAssertTrue(try game.playerView(seats[0]).submitted)
@@ -86,6 +156,7 @@ final class GameTests: XCTestCase {
         let tokens = try (1...6).map { try game.join("Player \($0)") }
         try game.start(now: now)
         for token in tokens { try game.acknowledge(token, revision: game.revision, now: now) }
+        try finishOpening(&game)
         let wolf = try XCTUnwrap(tokens.first { try game.playerView($0).role == .werewolf })
         let victim = try XCTUnwrap(tokens.first { try game.playerView($0).role == .loyalist })
         let victimID = try game.playerView(victim).id

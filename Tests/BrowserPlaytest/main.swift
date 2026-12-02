@@ -12,6 +12,9 @@ let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
         try? FileManager.default.removeItem(at: command)
         if action == "start" { room.start() }
         if action == "continue" { room.continueReveal() }
+        if action.hasPrefix("opening:"), let revision = Int(action.dropFirst("opening:".count)) {
+            room.continueOpening(revision: revision)
+        }
         if action == "vote" { room.endDiscussion() }
         if action == "approve", let request = room.recoveryRequests.first { room.decideRecovery(request, approve: true) }
         if action == "deny", let request = room.recoveryRequests.first { room.decideRecovery(request, approve: false) }

@@ -13,6 +13,12 @@ The [UI storyboard](Werewolf-Banished-UI-Storyboard.pdf) shows the public Apple 
 
 Deal each player a unique public identity independently of their secret role. Display the same public portrait and description on the host and phone. An adult can read either version aloud without exposing a secret role. Let players choose whether to introduce themselves, volunteer, ask another player a question or listen. Keep public profiles separate from private role views even when the shared screen displays a specific player's card.
 
+### Priority 1 opening flow
+
+The opening uses the approved storybook atlases and the 20 public character descriptions from pages 11–12. The private opening observations all describe a single event by the mill and creek after dusk. The brass key, flour tracks, and amber lantern illustrations connect observations by subject. Several characters can account for each subject.
+
+As an interim handoff, **Continue** enters the existing first night choice in both production Quick Play (four seats) and Standard (six to twenty). The legacy timed rules configuration still begins with its opening suspicion poll. The optional roundtable itself has no ballots, timer, or assigned speaker. The mode-specific first binding phase remains open for a later decision. See [#6](https://github.com/ericdalling/werewolf-banished/issues/6), [#15](https://github.com/ericdalling/werewolf-banished/issues/15), and the physical gate [#3](https://github.com/ericdalling/werewolf-banished/issues/3).
+
 ## Night actions and pack coordination
 
 | Seat | First tap | Second tap |

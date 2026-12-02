@@ -87,6 +87,9 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     func lobby() { perform { try game.returnToLobby(now: Date()); recoveryRequests.removeAll(); recoveryResults.removeAll() } }
     func excuseMissingAction(_ id: Int) { perform { try game.excuseMissingAction(for: id) } }
     func continueReveal() { perform { try game.narrationFinished(revision: game.revision, now: Date()) } }
+    func continueOpening(revision: Int) {
+        perform { try game.continueOpening(revision: revision, now: Date()) }
+    }
     func endDiscussion() { perform { try game.endDiscussion(now: Date()) } }
     func pause() { perform { try game.pause(now: Date()) } }
     func resume() { perform { try game.resume(now: Date()) } }
@@ -114,6 +117,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         guard latest.phase != lastPhase else { return }
         lastPhase = latest.phase
         switch latest.phase {
+        case .openingRoundtable: speak(Game.openingInvitation)
         case .announcement:
             let opening = false
             let outcome = latest.victim.map { "\(name($0)) was killed." } ?? (opening ? "The opening poll is in." : "Everyone survived.")
@@ -185,7 +189,11 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 "/assets/controller.js": ("assets/controller.js", "text/javascript; charset=utf-8"),
                 "/assets/controller.css": ("assets/controller.css", "text/css; charset=utf-8")
             ]
-            if let (file, mime) = files[resource], let root = Bundle.main.resourceURL,
+            let storyArt = ["village-scenes", "roles-and-clues", "village-portraits-01-10", "village-portraits-11-20"]
+            let artFiles = Dictionary(uniqueKeysWithValues: storyArt.map {
+                ("/art/\($0).webp", ("art/\($0).webp", "image/webp"))
+            })
+            if let (file, mime) = files[resource] ?? artFiles[resource], let root = Bundle.main.resourceURL,
                let data = try? Data(contentsOf: root.appendingPathComponent("ControllerWeb").appendingPathComponent(file)) {
                 return (200, mime, data)
             }
