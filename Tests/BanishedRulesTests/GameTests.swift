@@ -187,6 +187,19 @@ final class GameTests: XCTestCase {
         }
     }
 
+    func testStorybookAttackUsesLockedPlurality() throws {
+        var (game, seats) = try start(12, timed: false)
+        let wolves = try seats.filter { try game.playerView($0).role?.isWerewolf == true }
+        let villagers = seats.filter { !wolves.contains($0) }
+        let targets = try game.playerView(wolves[0]).targets
+        try lockNight(&game, wolves[0], targets[0])
+        try lockNight(&game, wolves[1], targets[1])
+        try lockNight(&game, wolves[2], targets[0])
+        for seat in villagers { try lockNight(&game, seat, 0) }
+        game.tick(now: now)
+        XCTAssertEqual(game.publicView.victim, targets[0])
+    }
+
     func testShieldDawnCluesPassAndRunoffAcrossTwoRounds() throws {
         var (game, seats) = try start(6, timed: false)
         let wolf = try XCTUnwrap(seats.first { try game.playerView($0).role == .werewolf })

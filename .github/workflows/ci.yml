@@ -47,11 +47,11 @@ jobs:
           path: dist/*.zip
           if-no-files-found: error
       - name: Capture the night and dawn host screens
-        if: matrix.scheme == 'WerewolfController'
-        timeout-minutes: 5
+        if: matrix.scheme == 'WerewolfController' && github.event_name == 'pull_request'
+        timeout-minutes: 12
         run: bash Tests/HostScreens/capture.sh
       - uses: actions/upload-artifact@v4
-        if: matrix.scheme == 'WerewolfController'
+        if: matrix.scheme == 'WerewolfController' && github.event_name == 'pull_request'
         with:
           name: storybook-host-screens
           path: host-screens/*.png

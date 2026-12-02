@@ -3,12 +3,15 @@ set -euo pipefail
 
 device="$(xcrun simctl list devices available --json | jq -r '
   [.devices | to_entries[] | select(.key | contains("SimRuntime.iOS"))
-   | .value[] | select(.name | startswith("iPad")) | .udid] | first // empty
+   | .value[] | select(.name | startswith("iPad"))]
+  | sort_by(if (.name | startswith("iPad mini")) then 0 else 1 end) | first.udid // empty
 ')"
 if [[ -z "$device" ]]; then
   echo "::notice::No iPad simulator runtime is available for host captures."
   exit 0
 fi
+
+xcrun simctl boot "$device" 2>/dev/null || true
 
 bundle=com.ericdalling.werewolfbanished
 output="$RUNNER_TEMP/storybook-host-capture"
@@ -19,7 +22,6 @@ xcodebuild -quiet -project WerewolfBanished.xcodeproj -scheme WerewolfController
   -configuration Release -destination 'generic/platform=iOS Simulator' \
   -derivedDataPath "$output" CODE_SIGNING_ALLOWED=NO build
 
-xcrun simctl boot "$device" 2>/dev/null || true
 xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time 9:41
 xcrun simctl install "$device" "$output/Build/Products/Release-iphonesimulator/WerewolfController.app"

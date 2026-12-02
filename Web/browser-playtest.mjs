@@ -191,6 +191,8 @@ try {
   wolf.tab = recovered
 
   if (packmate) {
+    await target(packmate, secondTarget.name).click()
+    await wolf.tab.getByText(secondTarget.name + ': 2', { exact: true }).waitFor()
     await target(packmate, firstTarget.name).click()
     await packmate.tab.getByText(firstTarget.name + ': 1 · ' + secondTarget.name + ': 1', { exact: false })
       .or(packmate.tab.getByText(secondTarget.name + ': 1 · ' + firstTarget.name + ': 1', { exact: false })).waitFor()
