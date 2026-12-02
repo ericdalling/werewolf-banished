@@ -7,7 +7,7 @@ public enum Role: String, Codable {
 }
 
 public enum Phase: String, Codable {
-    case lobby, reveal, suspicion, firstChoice, finalChoice, speaker, announcement, discussion
+    case lobby, reveal, introductions, openingRoundtable, suspicion, firstChoice, finalChoice, speaker, announcement, discussion
     case ballot, runoff, result, finished
 }
 
@@ -23,6 +23,7 @@ public struct Seat: Codable {
     public let id: Int
     public let name: String
     public fileprivate(set) var alive = true
+    public fileprivate(set) var character: VillageCharacter?
 }
 
 public struct Tally: Codable, Equatable {
@@ -38,6 +39,7 @@ public struct PublicView: Codable {
     public let deadline: Date?
     public let paused: Bool
     public let readyCount: Int
+    public let introductionIndex: Int?
     public let suspicion: [Tally]
     public let votes: [Tally]
     public let speaker: Int?
@@ -58,6 +60,8 @@ public struct PlayerView: Codable {
     public let choice: Int?
     public let pack: [Int]
     public let firstPicks: [Int: Int]
+    public let ready: Bool
+    public let clue: OpeningClue?
 }
 
 public struct Game {
@@ -69,6 +73,11 @@ public struct Game {
     private var roles: [Int: Role] = [:]
     private var actions: [Phase: [Int: Int]] = [:]
     private var ready: Set<Int> = []
+    private var revealRevision: Int?
+    private var introductionIndex: Int?
+    private var openingClues: [Int: OpeningClue] = [:]
+
+    public static let openingInvitation = "What did you notice? Share if you’d like, ask a question, or listen."
     private var shields: [Int: Int] = [:]
     private var holdoutSpent = false
     private var holdoutBanished = false
@@ -129,7 +138,14 @@ public struct Game {
         guard phase == .lobby || phase == .finished else { throw GameError.unavailable }
         let deck = try Self.roles(for: seats.count).shuffled()
         roles = Dictionary(uniqueKeysWithValues: zip(seats.map(\.id), deck))
-        for index in seats.indices { seats[index].alive = true }
+        let characters = VillageCharacter.deck.shuffled()
+        for index in seats.indices {
+            seats[index].alive = true
+            seats[index].character = characters[index]
+        }
+        let observers = seats.map(\.id).filter { roles[$0]?.isWerewolf == false }
+        openingClues = Dictionary(uniqueKeysWithValues: zip(observers, OpeningClue.deck.shuffled()))
+        introductionIndex = nil
         ready.removeAll()
         shields.removeAll()
         holdoutSpent = false
@@ -139,6 +155,7 @@ public struct Game {
         round = 1
         resetRound()
         transition(.reveal, now: now)
+        revealRevision = revision
     }
 
     public mutating func returnToLobby(now: Date) throws {
@@ -146,6 +163,9 @@ public struct Game {
         seats.removeAll()
         credentials.removeAll()
         roles.removeAll()
+        openingClues.removeAll()
+        introductionIndex = nil
+        revealRevision = nil
         ready.removeAll()
         winner = nil
         round = 0
@@ -154,10 +174,33 @@ public struct Game {
     }
 
     public mutating func acknowledge(_ token: UUID, revision: Int, now: Date) throws {
-        guard self.revision == revision else { throw GameError.stale }
-        guard phase == .reveal, let id = credentials[token] else { throw GameError.unavailable }
+        guard revealRevision == revision else { throw GameError.stale }
+        guard let id = credentials[token] else { throw GameError.unavailable }
+        if ready.contains(id) { return }
+        guard phase == .reveal else { throw GameError.unavailable }
         ready.insert(id)
-        if ready.count == seats.count { transition(timedActions ? .suspicion : .firstChoice, now: now, seconds: timedActions ? 8 : 10) }
+        if ready.count == seats.count {
+            introductionIndex = 0
+            transition(.introductions, now: now)
+        }
+    }
+
+    public mutating func continueOpening(revision: Int, now: Date) throws {
+        guard revision == self.revision else { throw GameError.stale }
+        switch phase {
+        case .introductions:
+            guard let index = introductionIndex else { throw GameError.unavailable }
+            if index + 1 < seats.count {
+                introductionIndex = index + 1
+                transition(.introductions, now: now)
+            } else {
+                introductionIndex = nil
+                transition(.openingRoundtable, now: now)
+            }
+        case .openingRoundtable:
+            transition(timedActions ? .suspicion : .firstChoice, now: now, seconds: timedActions ? 8 : 10)
+        default: throw GameError.unavailable
+        }
     }
 
     public mutating func submit(_ token: UUID, revision: Int, target: Int, now: Date) throws {
@@ -241,7 +284,7 @@ public struct Game {
 
     public var publicView: PublicView {
         PublicView(phase: phase, revision: revision, round: round, seats: seats,
-                   deadline: deadline, paused: pausedRemaining != nil, readyCount: ready.count,
+                   deadline: deadline, paused: pausedRemaining != nil, readyCount: ready.count, introductionIndex: introductionIndex,
                    suspicion: suspicion, votes: votes, speaker: speaker, victim: victim,
                    banished: banished, allegiance: allegiance, winner: winner,
                    roles: phase == .finished ? roles : nil)
@@ -252,11 +295,13 @@ public struct Game {
         let pack = living.contains(id) && roles[id]?.isWerewolf == true ? living.filter { roles[$0]?.isWerewolf == true } : []
         let options = targets(for: id)
         let choice = actions[phase]?[id]
-        return PlayerView(room: publicView, id: id, role: roles[id],
+        let hideRole = (phase == .reveal && ready.contains(id)) || phase == .introductions || phase == .openingRoundtable
+        return PlayerView(room: publicView, id: id, role: hideRole ? nil : roles[id],
                           canAct: pausedRemaining == nil && (phase == .reveal ? !ready.contains(id) : choice == nil && !options.isEmpty),
                           targets: options, submitted: phase == .reveal ? ready.contains(id) : choice != nil,
-                          choice: choice, pack: pack.filter { $0 != id },
-                          firstPicks: phase == .finalChoice ? (actions[.firstChoice] ?? [:]).filter { pack.contains($0.key) } : [:])
+                          choice: choice, pack: hideRole ? [] : pack.filter { $0 != id },
+                          firstPicks: phase == .finalChoice ? (actions[.firstChoice] ?? [:]).filter { pack.contains($0.key) } : [:],
+                          ready: ready.contains(id), clue: phase == .openingRoundtable ? openingClues[id] : nil)
     }
 
     private var living: [Int] { seats.filter(\.alive).map(\.id) }
@@ -363,4 +408,59 @@ public struct Game {
         let wolves = living.filter { roles[$0]?.isWerewolf == true }.count
         winner = wolves == 0 ? .loyalists : wolves * 2 >= living.count ? .werewolves : nil
     }
+}
+
+public struct VillageCharacter: Codable, Equatable {
+    public let id: Int
+    public let name: String
+    public let introduction: String
+
+    static let deck: [Self] = [
+        Self(id: 0, name: "Miller", introduction: "I carry a brass key and take the creek path home."),
+        Self(id: 1, name: "Courier", introduction: "I deliver letters along the creek path."),
+        Self(id: 2, name: "Baker", introduction: "I bring bread to the mill before sunrise."),
+        Self(id: 3, name: "Ferryman", introduction: "I tie up my boat by the old stone steps."),
+        Self(id: 4, name: "Blacksmith", introduction: "I keep a spare brass key for my forge."),
+        Self(id: 5, name: "Tailor", introduction: "I mend bright scarves for the lantern parade."),
+        Self(id: 6, name: "Beekeeper", introduction: "I check my hives beside the garden wall."),
+        Self(id: 7, name: "Gardener", introduction: "I water the flowers along the mill path."),
+        Self(id: 8, name: "Clockmaker", introduction: "I wind the tower clock just before dusk."),
+        Self(id: 9, name: "Potter", introduction: "I leave clay jugs near the stone steps."),
+        Self(id: 10, name: "Village Cook", introduction: "I bring berry buns to the village square."),
+        Self(id: 11, name: "Lamplighter", introduction: "I light the amber lanterns along the creek."),
+        Self(id: 12, name: "Carpenter", introduction: "I keep a coil of rope by the footbridge."),
+        Self(id: 13, name: "Herbalist", introduction: "I pick lavender near the old mill wall."),
+        Self(id: 14, name: "Bookseller", introduction: "I wrap books in purple cloth."),
+        Self(id: 15, name: "Cheesemaker", introduction: "I carry a flour-dusted basket to market."),
+        Self(id: 16, name: "Bell Ringer", introduction: "I check the bell rope after sunset."),
+        Self(id: 17, name: "Glassmaker", introduction: "I deliver amber lantern glass to the square."),
+        Self(id: 18, name: "Mapmaker", introduction: "I sketch the footbridge from the creek bank."),
+        Self(id: 19, name: "Toymaker", introduction: "I leave wooden toys at the village square."),
+    ]
+}
+
+public struct OpeningClue: Codable, Equatable {
+    public let title: String
+    public let observation: String
+    public let image: Int
+
+    // All observations come from the same event by the mill and creek after dusk.
+    static let deck: [Self] = [
+        Self(title: "A brass key", observation: "You found a brass key by the mill gate.", image: 6),
+        Self(title: "Flour tracks", observation: "You saw floury footprints heading from the mill toward the creek.", image: 7),
+        Self(title: "An amber lantern", observation: "You saw an amber lantern flare beside the mill wheel.", image: 8),
+        Self(title: "Open gate", observation: "You noticed the mill gate was ajar before anyone came down the path.", image: 6),
+        Self(title: "Two sets of tracks", observation: "You saw a second set of floury tracks cross the first near the creek.", image: 7),
+        Self(title: "A light downstream", observation: "You watched an amber glow drift downstream in the water’s reflection.", image: 8),
+        Self(title: "A key in the dust", observation: "You saw a clean patch in the gate dust where the brass key had landed.", image: 6),
+        Self(title: "Tracks at the bend", observation: "You noticed the flour tracks turn away from the stone steps.", image: 7),
+        Self(title: "A lantern on the ledge", observation: "You saw someone set a lit lantern on the mill’s stone ledge.", image: 8),
+        Self(title: "A low latch", observation: "You heard the low latch on the mill gate rattle just after dusk.", image: 6),
+        Self(title: "Flour on the bank", observation: "You saw a white dusting on the creek bank below the path.", image: 7),
+        Self(title: "A brief shadow", observation: "You saw a shadow cross the lantern light by the wheel.", image: 8),
+        Self(title: "Scratches at the gate", observation: "You noticed fresh scratches below the lock as you passed the mill gate.", image: 6),
+        Self(title: "A trail cut short", observation: "You saw the flour marks disappear where the path met wet stones.", image: 7),
+        Self(title: "Light in the window", observation: "You saw amber light reflected in the mill’s upper window.", image: 8),
+        Self(title: "A closed gate", observation: "On your way back, you saw the mill gate had swung shut.", image: 6),
+    ]
 }

@@ -7,3 +7,26 @@ input, button { padding: .75rem; border: 1px solid #907658; border-radius: .5rem
 button { background: #392819; color: #fff0d4; text-align: left; }
 button:disabled { opacity: .55; }
 code { overflow-wrap: anywhere; }
+
+:root { background: #1e142e; color: #fff6ea; }
+main { padding: 1rem 1.25rem 2rem; overflow-wrap: anywhere; }
+header { display: flex; justify-content: space-between; align-items: baseline; gap: .75rem; margin-bottom: 1.25rem; color: #f9d286; font-weight: 700; }
+header span + span { flex: none; font-variant-numeric: tabular-nums; }
+h1, h2, h3 { margin: .6rem 0; line-height: 1.12; }
+p { line-height: 1.55; }
+section, details { margin: 1rem 0; }
+form { margin-top: 1rem; }
+input, button, summary { min-height: 48px; box-sizing: border-box; }
+button, input, details { border: 1px solid #8d73a3; border-radius: .75rem; background: #342344; }
+summary { display: list-item; padding: .8rem; cursor: pointer; font-weight: 700; }
+:focus-visible { outline: 3px solid #f9d286; outline-offset: 3px; }
+button.primary, form button { width: 100%; background: #ffd17b; color: #231334; font-weight: 800; text-align: center; }
+.eyebrow, .seat-name { color: #f9d286; font-weight: 700; }
+.art { width: min(100%, 19rem); aspect-ratio: 1; border-radius: 1rem; background-color: #342344; background-repeat: no-repeat; }
+.art.wide { width: 100%; aspect-ratio: 2; }
+.character { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 1rem; align-items: start; }
+.character p { margin-top: .4rem; }
+.profiles { display: grid; gap: 1rem; padding: .8rem; }
+.roster { padding: 0; list-style: none; }
+.roster li { padding: .65rem 0; border-bottom: 1px solid #725787; }
+.roster span { margin-left: .75rem; color: #f9d286; }
