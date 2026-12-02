@@ -76,7 +76,7 @@ struct HostView: View {
 
     private var opening: some View {
         let view = host.view
-        VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 16) {
             Text("Werewolf: Banished").font(.headline).foregroundStyle(.yellow)
             switch view.phase {
             case .lobby:
