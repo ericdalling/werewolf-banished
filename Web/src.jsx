@@ -18,48 +18,51 @@ function Illustration({ atlas, tile, columns, rows, label, wide = false }) {
     aria-label={label} aria-hidden={label ? undefined : true} />
 }
 
+function Portrait({ character, label }) {
+  return <Illustration atlas={character.id < 10 ? 'village-portraits-01-10' : 'village-portraits-11-20'}
+    tile={character.id % 10} columns={5} rows={2} label={label} />
+}
+
+function DawnClues({ clues }) {
+  return clues.map((clue, index) => <article className="dawn-clue" key={clue.observation}>
+    <h2>{index ? 'A closer look' : clue.event}</h2>
+    <div className="clue-art">{clue.illustrations.map(art =>
+      <Illustration key={art.description} atlas={art.atlas} tile={art.tile} columns={3}
+        rows={art.atlas === 'village-scenes' ? 2 : 3} wide={art.atlas === 'village-scenes'} label={art.description} />)}</div>
+    <p>{clue.observation}</p>
+  </article>)
+}
+
 function Character({ seat }) {
   const { character } = seat
   return <article className="character">
-    <Illustration atlas={character.id < 10 ? 'village-portraits-01-10' : 'village-portraits-11-20'}
-      tile={character.id % 10} columns={5} rows={2} label={`${character.name} portrait`} />
+    <Portrait character={character} label={`${character.name} portrait`} />
     <div><h3>{character.name}</h3><p>“{character.introduction}”</p><p className="seat-name">{seat.name}</p></div>
   </article>
 }
-const stepLabels = { firstChoice: 'Night · Step 1 of 4', finalChoice: 'Night · Step 2 of 4', suspicion: 'Night · Step 3 of 4', speaker: 'Night · Step 4 of 4', ballot: 'Village · Banishment ballot', runoff: 'Village · Runoff ballot' }
-const phaseLabels = {
-  suspicion: 'Who do you suspect?',
-  speaker: 'Who should speak first?',
-  ballot: 'Who should be banished?',
-  runoff: 'Runoff — vote to banish',
-}
-const choices = {
-  werewolf: 'Choose an attack target',
-  decoy: 'Choose an attack target',
-  protector: 'Choose a player to shield',
-  loyalist: 'Choose a backup suspect',
-  holdout: 'Choose a backup suspect',
-}
-
 const roleHelp = {
-  werewolf: 'Eliminate the loyalists while concealing your allegiance.',
-  decoy: 'Help the werewolves win. Once per game, your speaker choice can direct the question after a night phase.',
-  protector: 'Help the loyalists win by shielding a player from an attack.',
-  loyalist: 'Find and banish the werewolves through discussion and voting.',
-  holdout: 'Help the loyalists win. Your special ability allows a later ballot after banishment.'
+  werewolf: 'Help the pack win while keeping your allegiance secret.',
+  decoy: 'Help the pack win while keeping your allegiance secret. Packmates see you as a Werewolf.',
+  protector: 'Keep the village safe. You can shield yourself, and must change whom you shield each night.',
+  loyalist: 'Find and banish the Werewolves through discussion and voting.',
+  holdout: 'Help the village find the Werewolves. If banished, you can vote once on a later regular ballot.'
 }
 function actionHelp(phase, role) {
-  const wolf = role === 'werewolf' || role === 'decoy'
   switch (phase) {
-    case 'suspicion': return { title: wolf ? 'Choose a player for the public suspicion poll' : 'Who do you suspect?', detail: 'This opening poll informs discussion only. It does not attack or banish anyone. Individual choices are private; totals may be shared.', button: 'Lock in suspicion' }
     case 'firstChoice':
-    case 'finalChoice': {
-      const final = phase === 'finalChoice'
-      return { title: choices[role], detail: (wolf ? 'Choose a victim for the pack attack.' : role === 'protector' ? 'Choose whom to shield from an attack.' : 'Choose a backup suspect for the suspicion process, not a banishment.') + (final ? ' Confirm or change your earlier choice.' : ' You will have a later opportunity to confirm or change this choice.'), button: final ? 'Lock in final choice' : wolf ? 'Lock in attack choice' : role === 'protector' ? 'Lock in protection' : 'Lock in backup suspect' }
+      if (role === 'werewolf' || role === 'decoy') return {
+        title: 'Choose an attack target', detail: 'The pack attacks the player with the most locked picks. A tie is decided at random.'
+      }
+      if (role === 'protector') return {
+        title: 'Choose a player to shield', detail: 'Your shield can block tonight’s attack. You can shield yourself if eligible.'
+      }
+      return { title: 'Who should speak first?', detail: 'Nominate someone to invite at dawn. They may pass. This choice cannot banish anyone.' }
+    case 'ballot': return {
+      title: 'Who should be banished?', detail: 'The player with the most votes is banished and their team is revealed. A tie for first goes to a runoff.'
     }
-    case 'speaker': return { title: phaseLabels.speaker, detail: 'Suggest who should begin the village discussion. This is not a banishment vote.', button: 'Lock in speaker choice' }
-    case 'ballot': return { title: phaseLabels.ballot, detail: 'Choose whom the village should banish. Unlike the suspicion poll, this ballot can eliminate a player.', button: 'Lock in vote' }
-    case 'runoff': return { title: phaseLabels.runoff, detail: 'The previous ballot was tied. Choose among the remaining candidates to resolve the tie.', button: 'Lock in runoff vote' }
+    case 'runoff': return {
+      title: 'Runoff vote', detail: 'Vote among the tied players. If there’s another tie or everyone abstains, nobody is banished.'
+    }
     default: return null
   }
 }
@@ -78,7 +81,8 @@ async function request(path, body) {
 function mergeView(current, next) {
   if (!current) return next
   if (current.room.revision > next.room.revision) return current
-  if (current.room.revision === next.room.revision && current.submitted && !next.submitted) return current
+  if (current.room.revision === next.room.revision &&
+    ((current.submitted && !next.submitted) || current.pickVersion > next.pickVersion)) return current
   return next
 }
 
@@ -94,7 +98,13 @@ function Controller() {
   const [selection, setSelection] = useState(() => { try { return JSON.parse(sessionStorage.getItem(key + ':selection')) } catch { return null } })
   useEffect(() => { if (selection) sessionStorage.setItem(key + ':selection', JSON.stringify(selection)); else sessionStorage.removeItem(key + ':selection') }, [selection])
   const room = view?.room
-  const selected = selection && room && selection.revision === room.revision ? selection.target : null
+  const night = room?.phase === 'firstChoice'
+  const dawn = ['announcement', 'discussion'].includes(room?.phase)
+  const wolf = view?.role === 'werewolf' || view?.role === 'decoy'
+  const [expandedPackRound, setExpandedPackRound] = useState(null)
+  const expandedPack = expandedPackRound === room?.revision
+  const selected = night ? view.pendingPick ?? null
+    : selection && room && selection.revision === room.revision ? selection.target : null
   const name = id => id === 0 ? 'No preference' : room?.seats.find(seat => seat.id === id)?.name
   const selectToken = value => {
     setRecoveryID('')
@@ -184,10 +194,10 @@ function Controller() {
     }
   }
 
-  async function submit(target) {
+  async function act(path, target) {
     setBusy(true)
     try {
-      const next = await request('action', { token, revision: room.revision, target })
+      const next = await request(path, { token, revision: room.revision, target })
       setView(current => mergeView(current, next))
       setError('')
     } catch (failure) {
@@ -196,6 +206,9 @@ function Controller() {
       setBusy(false)
     }
   }
+
+  const submit = target => act('action', target)
+  const choose = target => night ? act('night-pick', target) : setSelection({ revision: room.revision, target })
 
   if (!token) return <main>
     <header><span>Werewolf: Banished</span></header>
@@ -215,7 +228,7 @@ function Controller() {
   const me = room?.seats.find(seat => seat.id === view.id)
   const eliminated = me?.alive === false
   const opening = room && openingPhases.includes(room.phase)
-  const action = view && (!eliminated || view.canAct) ? actionHelp(room.phase, view.role) : null
+  const action = view && (!eliminated || view.canAct || view.submitted) ? actionHelp(room.phase, view.role) : null
   const title = action?.title
 
   return <main>
@@ -223,7 +236,7 @@ function Controller() {
     {!view && !connection && <p role="status">Connecting to your seat…</p>}
     {connection && <p role="status">{connection}</p>}
     {room?.paused ? <p>Game paused</p> : view && <>
-      {eliminated && <section role="status"><h2>{room.victim === view.id ? 'You were killed' : room.banished === view.id ? 'You were banished' : 'You are a spectator'}</h2><p>{view.canAct ? 'Your remaining special ability is available below.' : 'Watch the rest of the game. You no longer need to vote.'}</p></section>}
+      {eliminated && <section role="status"><h2>{view.elimination === 'nightAttack' ? 'You were eliminated overnight' : view.elimination === 'banishment' ? 'You were banished' : 'You are a spectator'}</h2><p>{view.canAct ? 'Your remaining special ability is available below.' : 'You can still watch the village play.'}</p></section>}
       {room.phase === 'lobby' && <section>
         <h1>Village lobby</h1>
         <Illustration atlas="village-scenes" tile={0} columns={3} rows={2} wide />
@@ -254,21 +267,62 @@ function Controller() {
         </> : <><h2>The floor is open</h2><p>Listen to what people share. Decide what you want to say.</p></>}
         <p>You can volunteer, ask someone a question, or listen.</p>
       </section>}
+      {dawn && <section className="dawn">
+        <p className="eyebrow">Dawn {room.round}</p>
+        <h1>{room.speaker ? (view.canPassInvitation ? 'Would you like to open?' : `${name(room.speaker)} is invited to open`) : 'The floor is open'}</h1>
+        <p>Share what you noticed, ask a question, or listen. Speaking is optional.</p>
+        {view.canPassInvitation && <button disabled={busy || !!connection} onClick={() => act('pass-invitation')}>Pass</button>}
+        {!!view.dawnClues.length && <><p className="eyebrow">Private observations</p><DawnClues clues={view.dawnClues} /></>}
+      </section>}
+      {title && <section className="action">
+        <p className="eyebrow">Private · {night ? `Night ${room.round}` : `Round ${room.round} · Vote`} · {roleNames[view.role]}</p>
+        <h1>{title}</h1>
+        <p>{action.detail}</p>
+        {night && wolf && <aside className="pack-panel" aria-label="Private live pack counts">
+          <strong>Live pack picks</strong>
+          <p aria-live="polite">{view.packCounts.length > 0
+            ? view.packCounts.map(pick => `${name(pick.id)}: ${pick.count}`).join(' · ')
+            : 'No targets selected yet.'}</p>
+          {expandedPack && <p>These totals include provisional picks. Only locked choices count toward the attack.</p>}
+        </aside>}
+        {night && (wolf || view.canLookCloser || view.bonusQueued) &&
+          <button className="look-closer" disabled={busy || !!connection || view.bonusQueued}
+            aria-expanded={wolf ? expandedPack : undefined}
+            onClick={() => wolf ? setExpandedPackRound(expandedPack ? null : room.revision) : act('look-closer')}>
+            {view.bonusQueued ? 'Extra clue queued for dawn' : 'Look Closer'}
+          </button>}
+        {!view.submitted && <>
+          <p>Choose privately, then lock in. You can change your selection until you lock it.</p>
+          <div className="lock-panel">
+            {selected !== null && <span>Selected · {name(selected)}</span>}
+            <button className="primary" disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection}
+              onClick={() => submit(selected)}>Lock In</button>
+          </div>
+          <div className="choices">
+            {view.targets.map(id => {
+              const seat = room.seats.find(seat => seat.id === id)
+              return <button className="target" key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => choose(id)}>
+                {seat ? <><Portrait character={seat.character} /><span>{seat.name}<small>{seat.character.name}</small></span></>
+                  : 'Skip / abstain'}
+              </button>
+            })}
+          </div>
+        </>}
+      </section>}
+      {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. Waiting for the next step.</p>}
+      {!dawn && !!view.dawnClues.length && <details>
+        <summary>Review your private observations</summary>
+        <DawnClues clues={view.dawnClues} />
+      </details>}
       {view.ready && room.phase !== 'reveal' && room.phase !== 'lobby' && <details>
         <summary>Village profiles</summary>
         <div className="profiles">{room.seats.map(seat => <Character key={seat.id} seat={seat} />)}</div>
       </details>}
-      {title && <><p>Private role: {view.role} · Round {room.round} · {stepLabels[room.phase]}</p><p>{roleHelp[view.role]}</p><h2>{title}</h2><p>{action.detail}</p><p>Your individual selection is private. Choose an available option, then lock it in. {view.targets.includes(0) ? 'You may choose no preference or abstain.' : 'Choose one eligible player.'}</p></>}
-      {room.phase === 'finalChoice' && Object.keys(view.firstPicks).length > 0 && <p>
-        First picks: {Object.entries(view.firstPicks).map(([id, target]) => name(Number(id)) + ' → ' + name(target)).join(', ')}
-      </p>}
-      {title && !view.submitted && <div className="choices">
-        {view.targets.map(id => <button key={id} aria-pressed={selected === id} disabled={!view.canAct || busy || !!connection} onClick={() => setSelection({ revision: room.revision, target: id })}>{id === 0 && room.phase !== 'speaker' ? 'Skip / abstain' : name(id)}</button>)}
-        <button disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection} onClick={() => submit(selected)}>{action.button}</button>
-      </div>}
-      {!opening && view.submitted && <p role="status">Choice locked in. Waiting for the next step.</p>}
-      {room.phase === 'discussion' && <p>Roundtable discussion</p>}
-      {room.winner && <h2>{room.winner} win</h2>}
+      {room.winner && <section aria-label="Match winner">
+        {room.phase === 'finished' && <Illustration atlas="village-scenes" tile={5} columns={3} rows={2} wide />}
+        <h2>{room.winner === 'werewolves' ? 'Werewolves' : 'Loyalists'} win</h2>
+        {room.phase === 'finished' && <p>The host can start a rematch with the same players.</p>}
+      </section>}
       <p>To reconnect, scan the host QR code again.</p>
     </>}
     {error && <p role="alert">{error}</p>}

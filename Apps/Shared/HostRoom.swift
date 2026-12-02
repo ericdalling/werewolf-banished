@@ -17,6 +17,11 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published private(set) var recoveryRequests: [RecoveryRequest] = []
     private var recoveryResults: [UUID: String] = [:]
     private var game = Game()
+    @Published private(set) var disconnectedSeats: Set<Int> = []
+    private var lastSeen: [Int: Date] = [:]
+
+    var canPause: Bool { game.canPause }
+    func canExcuse(_ id: Int) -> Bool { disconnectedSeats.contains(id) && game.hasMissingAction(for: id) }
 
     func decideRecovery(_ request: RecoveryRequest, approve: Bool) {
         guard recoveryRequests.contains(where: { $0.id == request.id }) else { return }
@@ -34,7 +39,6 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private let narrator = AVSpeechSynthesizer()
     private var narration: (AVSpeechUtterance, Int)?
     private var lastPhase = Phase.lobby
-    private var warned = false
     private var timer: Timer?
     private let port: UInt16 = 8765
 
@@ -84,8 +88,10 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     }
 
     func start() { perform { try game.start(now: Date()) } }
-    func lobby() { perform { try game.returnToLobby(now: Date()); recoveryRequests.removeAll(); recoveryResults.removeAll() } }
-    func excuseMissingAction(_ id: Int) { perform { try game.excuseMissingAction(for: id) } }
+    func lobby() { perform { try game.returnToLobby(now: Date()); recoveryRequests.removeAll(); recoveryResults.removeAll(); lastSeen.removeAll() } }
+    func excuseMissingAction(_ id: Int) {
+        if canExcuse(id) { perform { try game.excuseMissingAction(for: id) } }
+    }
     func continueReveal() { perform { try game.narrationFinished(revision: game.revision, now: Date()) } }
     func continueOpening(revision: Int) {
         perform { try game.continueOpening(revision: revision, now: Date()) }
@@ -102,11 +108,10 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func advance() {
         if joinURL == nil { refreshAddress() }
         let now = Date()
-        if view.phase == .discussion, let deadline = view.deadline, !warned,
-           deadline.timeIntervalSince(now) <= 15 {
-            warned = true
-            speak("Fifteen seconds left.")
-        }
+        let offline = Set(view.seats.compactMap { seat in
+            lastSeen[seat.id].map { now.timeIntervalSince($0) >= 6 } == true ? seat.id : nil
+        })
+        if offline != disconnectedSeats { disconnectedSeats = offline }
         game.tick(now: now)
         publish()
     }
@@ -118,21 +123,18 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         lastPhase = latest.phase
         switch latest.phase {
         case .openingRoundtable: speak(Game.openingInvitation)
-        case .announcement:
-            let opening = false
-            let outcome = latest.victim.map { "\(name($0)) was killed." } ?? (opening ? "The opening poll is in." : "Everyone survived.")
-            let prompt = latest.speaker.map { "\(name($0)), who are you watching and why?" } ?? "Who are you watching and why?"
-            speak("\(outcome) \(latest.suspicion.reduce(0) { $0 + $1.count }) suspicion picks were submitted. \(prompt)")
-        case .discussion: warned = false; speak("Discuss your suspicions together. The host will open the banishment vote when you are ready.")
-        case .suspicion: speak("Make your private opening poll choice. This does not eliminate anyone.")
-        case .firstChoice: speak("Read your private instructions and lock in your choice.")
-        case .finalChoice: speak("Confirm or change your private choice, then lock it in.")
-        case .speaker: speak("Choose who should start the discussion, or select no preference.")
-        case .ballot: speak("Discussion is over. Cast your banishment vote.")
-        case .runoff: speak("The vote tied. Cast your runoff vote.")
+        case .announcement, .discussion:
+            let outcome = latest.victim.map { "\(playerName($0)) was eliminated overnight." } ?? "Everyone survived the night."
+            let prompt = latest.speaker.map {
+                "\(playerName($0)), would you like to open? You can share, ask a question, or pass."
+            } ?? "The floor is open. Share what you noticed, ask a question, or listen."
+            speak("\(outcome) \(prompt)")
+        case .firstChoice: speak("Read your private instructions. Choose on your phone, then lock in.")
+        case .ballot: speak("Cast your private banishment vote. The player with the most votes is banished. A tie goes to a runoff.")
+        case .runoff: speak("The vote tied. Vote among the tied players. If it ties again, nobody is banished.")
         case .result:
             let result = latest.banished.map { "\(name($0)) was banished. They were \(latest.allegiance == .werewolves ? "a Werewolf" : "a Loyalist")." }
-                ?? (latest.winner != nil ? latest.victim.map { "\(name($0)) was killed." } : nil)
+                ?? (latest.winner != nil ? latest.victim.map { "\(playerName($0)) was eliminated overnight." } : nil)
                 ?? "Nobody was banished."
             let winner = latest.winner.map { $0 == .werewolves ? " The Werewolves win." : " The Loyalists win." } ?? ""
             speak(result + winner)
@@ -145,6 +147,10 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         view.seats.first(where: { $0.id == id }).map { "\($0.name) · \($0.id)" } ?? ""
     }
 
+    private func playerName(_ id: Int) -> String {
+        view.seats.first(where: { $0.id == id })?.name ?? ""
+    }
+
     private func speak(_ text: String, advance: Bool = false) {
         cue = text
         let utterance = AVSpeechUtterance(string: text)
@@ -155,6 +161,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 self?.finishNarration(revision: revision)
             }
         }
+        narrator.stopSpeaking(at: .immediate)
         narrator.speak(utterance)
     }
 
@@ -205,6 +212,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
             if resource == "/api/join" {
                 guard input.roomCode == roomCode, let name = input.name else { throw GameError.invalidName }
                 let token = try game.join(name)
+                lastSeen[try game.playerView(token).id] = Date()
                 publish()
                 return json(["token": token.uuidString])
             }
@@ -229,15 +237,28 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
                 return json(["status": "pending"])
             }
             guard let token = input.token else { throw GameError.unavailable }
-            if resource == "/api/action", let revision = input.revision {
-                if let target = input.target { try game.submit(token, revision: revision, target: target, now: Date()) }
-                else { try game.acknowledge(token, revision: revision, now: Date()) }
+            let now = Date()
+            if resource != "/api/view" {
+                guard let revision = input.revision else { throw GameError.unavailable }
+                switch resource {
+                case "/api/action":
+                    if let target = input.target { try game.submit(token, revision: revision, target: target, now: now) }
+                    else { try game.acknowledge(token, revision: revision, now: now) }
+                case "/api/night-pick":
+                    guard let target = input.target else { throw GameError.invalidTarget }
+                    try game.selectNight(token, revision: revision, target: target)
+                case "/api/look-closer": try game.lookCloser(token, revision: revision)
+                case "/api/pass-invitation": try game.passInvitation(token, revision: revision, now: now)
+                default: throw GameError.unavailable
+                }
                 publish()
-            } else if resource != "/api/view" { throw GameError.unavailable }
-            return json(try game.playerView(token))
+            }
+            let player = try game.playerView(token)
+            lastSeen[player.id] = now
+            return json(player)
         } catch {
             let message = resource == "/api/join" ? "Check the room code and name. The lobby may be closed or full." :
-                resource == "/api/action" ? "This choice is no longer available." : "Seat unavailable. Rejoin from the host screen."
+                resource == "/api/view" ? "Seat unavailable. Rejoin from the host screen." : "This action is no longer available."
             return json(["error": message], code: 400)
         }
     }

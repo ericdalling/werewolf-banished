@@ -5,8 +5,8 @@ import XCTest
 final class GameTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 100)
 
-    private func start(_ count: Int) throws -> (Game, [UUID]) {
-        var game = Game(chooseIndex: { $0 - 1 })
+    private func start(_ count: Int, timed: Bool = true) throws -> (Game, [UUID]) {
+        var game = Game(chooseIndex: { $0 - 1 }, timedActions: timed)
         var seats: [UUID] = []
         for index in 1...count { seats.append(try game.join("Player \(index)")) }
         try game.start(now: now)
@@ -94,41 +94,46 @@ final class GameTests: XCTestCase {
         try game.narrationFinished(revision: game.revision, now: now)
     }
 
-    func testUntimedActionsWaitForEveryLivingSeat() throws {
-        var game = Game(timedActions: false)
-        let seats = try (1...6).map { try game.join("Player \($0)") }
-        try game.start(now: now)
-        let reveal = game.revision
-        for seat in seats { try game.acknowledge(seat, revision: reveal, now: now) }
-        try finishOpening(&game)
+    private func lockNight(_ game: inout Game, _ seat: UUID, _ target: Int) throws {
+        try game.selectNight(seat, revision: game.revision, target: target)
+        try game.submit(seat, revision: game.revision, target: target, now: now)
+    }
+
+    func testUntimedNightWaitsForEveryLivingSeatAndPauses() throws {
+        var (game, seats) = try start(6, timed: false)
+        let revision = game.revision
         XCTAssertEqual(game.phase, .firstChoice)
         XCTAssertNil(game.deadline)
-        let revision = game.revision
-        for seat in seats.dropLast() {
-            try game.submit(seat, revision: revision, target: 0, now: now)
-        }
+        XCTAssertThrowsError(try game.submit(seats[0], revision: revision, target: 0, now: now))
+        for seat in seats.dropLast() { try lockNight(&game, seat, 0) }
+        try game.selectNight(seats.last!, revision: revision, target: 0)
         game.tick(now: now.addingTimeInterval(3600))
         XCTAssertEqual(game.revision, revision)
-        try game.submit(seats.last!, revision: revision, target: 0, now: now)
-        game.tick(now: now.addingTimeInterval(3601))
-        XCTAssertEqual(game.phase, .finalChoice)
+        try game.pause(now: now)
+        XCTAssertTrue(game.publicView.paused)
+        XCTAssertThrowsError(try game.submit(seats.last!, revision: revision, target: 0, now: now))
+        try game.resume(now: now)
         XCTAssertNil(game.deadline)
+        try game.submit(seats.last!, revision: revision, target: 0, now: now)
+        game.tick(now: now)
+        XCTAssertEqual(game.phase, .discussion)
+        XCTAssertNil(game.publicView.victim)
+        XCTAssertNil(game.publicView.speaker)
         XCTAssertThrowsError(try game.submit(seats[0], revision: revision, target: 0, now: now))
     }
 
-    func testCredentialReplacementPreservesLockedChoiceAndRevokesOldToken() throws {
-        var game = Game(timedActions: false)
-        let seats = try (1...4).map { try game.join("Player \($0)") }
-        try game.start(now: now)
-        for seat in seats { try game.acknowledge(seat, revision: game.revision, now: now) }
-        try finishOpening(&game)
+    func testCredentialReplacementPreservesPendingAndLockedNightSelection() throws {
+        var (game, seats) = try start(4, timed: false)
         let original = try game.playerView(seats[0])
         let target = try XCTUnwrap(original.targets.first)
-        try game.submit(seats[0], revision: game.revision, target: target, now: now)
+        try game.selectNight(seats[0], revision: game.revision, target: target)
         let replacement = try game.replaceCredential(for: original.id)
         XCTAssertThrowsError(try game.playerView(seats[0]))
+        XCTAssertEqual(try game.playerView(replacement).pendingPick, target)
+        try game.submit(replacement, revision: game.revision, target: target, now: now)
+        try game.submit(replacement, revision: game.revision, target: target, now: now)
+        XCTAssertThrowsError(try game.selectNight(replacement, revision: game.revision, target: 0))
         let recovered = try game.playerView(replacement)
-        XCTAssertEqual(recovered.id, original.id)
         XCTAssertEqual(recovered.role, original.role)
         XCTAssertEqual(recovered.choice, target)
         XCTAssertTrue(recovered.submitted)
@@ -136,62 +141,122 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(game.publicView.seats.count, 4)
     }
 
-    func testHostExcusesOnlyUnsubmittedEligibleActions() throws {
-        var game = Game(timedActions: false)
-        let seats = try (1...4).map { try game.join("Player \($0)") }
-        try game.start(now: now)
-        for seat in seats { try game.acknowledge(seat, revision: game.revision, now: now) }
-        try finishOpening(&game)
-        let id = try game.playerView(seats[0]).id
-        try game.excuseMissingAction(for: id)
-        XCTAssertTrue(try game.playerView(seats[0]).submitted)
-        XCTAssertThrowsError(try game.excuseMissingAction(for: id))
-        for seat in seats.dropFirst() { try game.submit(seat, revision: game.revision, target: 0, now: now) }
+    func testExcusedWolfProvisionalPickDoesNotResolve() throws {
+        var (game, seats) = try start(4, timed: false)
+        let wolf = try XCTUnwrap(seats.first { try game.playerView($0).role == .werewolf })
+        let view = try game.playerView(wolf)
+        try game.selectNight(wolf, revision: game.revision, target: try XCTUnwrap(view.targets.first))
+        XCTAssertEqual(try game.playerView(wolf).packCounts.first?.count, 1)
+        try game.excuseMissingAction(for: view.id)
+        XCTAssertTrue(try game.playerView(wolf).submitted)
+        XCTAssertTrue(try game.playerView(wolf).packCounts.isEmpty)
+        XCTAssertThrowsError(try game.excuseMissingAction(for: view.id))
+        for seat in seats where seat != wolf { try lockNight(&game, seat, 0) }
         game.tick(now: now)
-        XCTAssertEqual(game.phase, .finalChoice)
+        XCTAssertNil(game.publicView.victim)
+        XCTAssertEqual(game.phase, .discussion)
     }
 
-    func testUntimedAttackPrivacyAndRunoff() throws {
-        var game = Game(chooseIndex: { _ in 0 }, timedActions: false)
-        let tokens = try (1...6).map { try game.join("Player \($0)") }
-        try game.start(now: now)
-        for token in tokens { try game.acknowledge(token, revision: game.revision, now: now) }
-        try finishOpening(&game)
-        let wolf = try XCTUnwrap(tokens.first { try game.playerView($0).role == .werewolf })
-        let victim = try XCTUnwrap(tokens.first { try game.playerView($0).role == .loyalist })
-        let victimID = try game.playerView(victim).id
-        let wolfID = try game.playerView(wolf).id
-        for expected in [Phase.firstChoice, .finalChoice, .suspicion, .speaker] {
-            XCTAssertEqual(game.phase, expected)
-            XCTAssertNil(game.publicView.roles)
-            XCTAssertNil(game.publicView.victim)
-            for token in tokens {
-                let view = try game.playerView(token)
-                if token != wolf { XCTAssertTrue(view.firstPicks.isEmpty); XCTAssertTrue(view.pack.isEmpty) }
-                let target = token == wolf && [.firstChoice, .finalChoice].contains(expected) ? victimID : 0
-                try game.submit(token, revision: game.revision, target: target, now: now)
-            }
-            game.tick(now: now)
+    func testStorybookPackRevisesLivePicksAndOnlyLockedTieResolves() throws {
+        var (game, seats) = try start(8, timed: false)
+        let wolves = try seats.filter { try game.playerView($0).role == .werewolf }
+        let loyalists = seats.filter { !wolves.contains($0) }
+        let targets = try game.playerView(wolves[0]).targets
+        try game.selectNight(wolves[0], revision: game.revision, target: targets[0])
+        XCTAssertEqual(try game.playerView(wolves[1]).packCounts, [Tally(id: targets[0], count: 1)])
+        try game.selectNight(wolves[0], revision: game.revision, target: targets[1])
+        XCTAssertEqual(try game.playerView(wolves[1]).packCounts, [Tally(id: targets[1], count: 1)])
+        try lockNight(&game, wolves[1], targets[0])
+        XCTAssertEqual(try game.playerView(wolves[0]).packCounts.count, 2)
+        for loyalist in loyalists {
+            XCTAssertTrue(try game.playerView(loyalist).packCounts.isEmpty)
+            try lockNight(&game, loyalist, 0)
         }
-        XCTAssertEqual(game.phase, .announcement)
-        XCTAssertEqual(game.publicView.victim, victimID)
-        XCTAssertFalse(try game.playerView(victim).canAct)
-        try game.narrationFinished(revision: game.revision, now: now)
+        game.tick(now: now)
+        XCTAssertEqual(game.phase, .firstChoice)
+        try game.submit(wolves[0], revision: game.revision, target: targets[1], now: now)
+        game.tick(now: now)
+        XCTAssertEqual(game.publicView.victim, targets[1])
+        let victim = try XCTUnwrap(loyalists.first { try game.playerView($0).id == targets[1] })
+        XCTAssertEqual(try game.playerView(victim).elimination, .nightAttack)
+        XCTAssertTrue(try game.playerView(victim).dawnClues.isEmpty)
+        XCTAssertTrue(try game.playerView(wolves[0]).dawnClues.isEmpty)
+        let json = String(decoding: try JSONEncoder().encode(game.publicView), as: UTF8.self)
+        for privateField in ["pendingPick", "packCounts", "dawnClues", "bonus", "nominations", "observation"] {
+            XCTAssertFalse(json.contains(privateField))
+        }
+    }
+
+    func testStorybookAttackUsesLockedPlurality() throws {
+        var (game, seats) = try start(12, timed: false)
+        let wolves = try seats.filter { try game.playerView($0).role?.isWerewolf == true }
+        let villagers = seats.filter { !wolves.contains($0) }
+        let targets = try game.playerView(wolves[0]).targets
+        try lockNight(&game, wolves[0], targets[0])
+        try lockNight(&game, wolves[1], targets[1])
+        try lockNight(&game, wolves[2], targets[0])
+        for seat in villagers { try lockNight(&game, seat, 0) }
+        game.tick(now: now)
+        XCTAssertEqual(game.publicView.victim, targets[0])
+    }
+
+    func testShieldDawnCluesPassAndRunoffAcrossTwoRounds() throws {
+        var (game, seats) = try start(6, timed: false)
+        let wolf = try XCTUnwrap(seats.first { try game.playerView($0).role == .werewolf })
+        let protector = try XCTUnwrap(seats.first { try game.playerView($0).role == .protector })
+        let ordinary = seats.filter { $0 != wolf && $0 != protector }
+        let wolfID = try game.playerView(wolf).id
+        let protectedID = try game.playerView(ordinary[0]).id
+        try game.lookCloser(ordinary[0], revision: game.revision)
+        XCTAssertThrowsError(try game.lookCloser(ordinary[0], revision: game.revision))
+        XCTAssertThrowsError(try game.lookCloser(wolf, revision: game.revision))
+        XCTAssertFalse(try game.playerView(ordinary[1]).bonusQueued)
+        try lockNight(&game, wolf, protectedID)
+        try lockNight(&game, protector, protectedID)
+        for seat in ordinary { try lockNight(&game, seat, wolfID) }
+        game.tick(now: now)
+        XCTAssertNil(game.publicView.victim)
+        XCTAssertEqual(game.publicView.speaker, wolfID)
+        let dawn = game.revision
+        XCTAssertThrowsError(try game.passInvitation(protector, revision: dawn, now: now))
+        try game.passInvitation(wolf, revision: dawn, now: now)
+        XCTAssertThrowsError(try game.passInvitation(wolf, revision: dawn, now: now))
+        XCTAssertEqual(game.phase, .discussion)
+        XCTAssertNil(game.publicView.speaker)
+        let firstClues = try seats.filter { $0 != wolf }.map { try game.playerView($0).dawnClues }
+        let event = try XCTUnwrap(firstClues.first?.first?.event)
+        XCTAssertEqual(Set(firstClues.compactMap { $0.first?.observation }).count, 5)
+        XCTAssertTrue(firstClues.joined().allSatisfy { $0.event == event && !$0.illustrations.isEmpty })
+        let bonusClues = try game.playerView(ordinary[0]).dawnClues
+        XCTAssertEqual(bonusClues.count, 2)
+        XCTAssertFalse(bonusClues[0].observation.contains(bonusClues[1].observation))
+        XCTAssertTrue(try game.playerView(wolf).dawnClues.isEmpty)
+
         try game.endDiscussion(now: now)
-        let other = try XCTUnwrap(tokens.first { $0 != wolf && $0 != victim })
-        let otherID = try game.playerView(other).id
-        for token in tokens where token != victim {
-            let target = token == wolf ? otherID : token == other ? wolfID : 0
-            try game.submit(token, revision: game.revision, target: target, now: now)
+        for seat in seats {
+            let pick = seat == wolf ? protectedID : seat == ordinary[0] ? wolfID : 0
+            try game.submit(seat, revision: game.revision, target: pick, now: now)
         }
         game.tick(now: now)
         XCTAssertEqual(game.phase, .runoff)
-        for token in tokens where token != victim {
-            try game.submit(token, revision: game.revision, target: token == wolf ? 0 : wolfID, now: now)
+        for seat in seats { try game.submit(seat, revision: game.revision, target: 0, now: now) }
+        game.tick(now: now)
+        XCTAssertNil(game.publicView.banished)
+        try finishNarration(&game)
+        XCTAssertFalse(try game.playerView(protector).targets.contains(protectedID))
+        XCTAssertFalse(try game.playerView(ordinary[0]).canLookCloser)
+        XCTAssertTrue(try game.playerView(ordinary[1]).canLookCloser)
+        let firstNominee = try game.playerView(ordinary[0]).id
+        let secondNominee = try game.playerView(ordinary[1]).id
+        for seat in seats {
+            let pick = seat == ordinary[0] ? secondNominee : seat == ordinary[1] ? firstNominee : 0
+            try lockNight(&game, seat, pick)
         }
         game.tick(now: now)
-        XCTAssertEqual(game.publicView.banished, wolfID)
-        XCTAssertEqual(game.publicView.winner, .loyalists)
+        XCTAssertEqual(game.phase, .discussion)
+        XCTAssertNil(game.publicView.speaker)
+        XCTAssertNotEqual(try game.playerView(ordinary[0]).dawnClues.first?.event, event)
+        XCTAssertEqual(try game.playerView(ordinary[0]).dawnClues.count, 1)
     }
 
     func testRoleCounts() throws {

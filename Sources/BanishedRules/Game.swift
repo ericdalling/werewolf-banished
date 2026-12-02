@@ -50,6 +50,10 @@ public struct PublicView: Codable {
     public let roles: [Int: Role]?
 }
 
+public enum EliminationNotice: String, Codable {
+    case nightAttack, banishment
+}
+
 public struct PlayerView: Codable {
     public let room: PublicView
     public let id: Int
@@ -62,6 +66,14 @@ public struct PlayerView: Codable {
     public let firstPicks: [Int: Int]
     public let ready: Bool
     public let clue: OpeningClue?
+    public let pendingPick: Int?
+    public let pickVersion: Int
+    public let packCounts: [Tally]
+    public let canLookCloser: Bool
+    public let bonusQueued: Bool
+    public let dawnClues: [DawnClue]
+    public let canPassInvitation: Bool
+    public let elimination: EliminationNotice?
 }
 
 public struct Game {
@@ -93,6 +105,22 @@ public struct Game {
     private var allegiance: Allegiance?
     private var winner: Allegiance?
     private var pausedRemaining: TimeInterval?
+    private var pendingPicks: [Int: Int] = [:]
+    private var pickVersions: [Int: Int] = [:]
+    private var bonusUsed: Set<Int> = []
+    private var bonusQueued: Set<Int> = []
+    private var dawnClues: [Int: [DawnClue]] = [:]
+    private var outcomes: [Int: EliminationNotice] = [:]
+    private var events = DawnClue.events
+
+    private var isStorybookNight: Bool { !timedActions && phase == .firstChoice }
+    public var canPause: Bool {
+        deadline != nil || (!timedActions && [.firstChoice, .announcement, .discussion, .ballot, .runoff].contains(phase))
+    }
+
+    public func hasMissingAction(for id: Int) -> Bool {
+        !timedActions && living.contains(id) && actions[phase]?[id] == nil && targets(for: id).contains(0)
+    }
     private let chooseIndex: (Int) -> Int
     private let timedActions: Bool
 
@@ -151,6 +179,9 @@ public struct Game {
         holdoutSpent = false
         holdoutBanished = false
         decoySpent = false
+        bonusUsed.removeAll()
+        outcomes.removeAll()
+        events.shuffle()
         winner = nil
         round = 1
         resetRound()
@@ -164,6 +195,8 @@ public struct Game {
         credentials.removeAll()
         roles.removeAll()
         openingClues.removeAll()
+        bonusUsed.removeAll()
+        outcomes.removeAll()
         introductionIndex = nil
         revealRevision = nil
         ready.removeAll()
@@ -203,6 +236,38 @@ public struct Game {
         }
     }
 
+    public mutating func selectNight(_ token: UUID, revision: Int, target: Int) throws {
+        guard revision == self.revision else { throw GameError.stale }
+        guard isStorybookNight, pausedRemaining == nil, let id = credentials[token] else { throw GameError.unavailable }
+        guard actions[phase]?[id] == nil else { throw GameError.alreadySubmitted }
+        guard targets(for: id).contains(target) else { throw GameError.invalidTarget }
+        if pendingPicks[id] != target {
+            pendingPicks[id] = target
+            pickVersions[id, default: 0] += 1
+        }
+    }
+
+    public mutating func lookCloser(_ token: UUID, revision: Int) throws {
+        guard revision == self.revision else { throw GameError.stale }
+        guard let id = credentials[token], canQueueBonus(for: id) else { throw GameError.unavailable }
+        bonusUsed.insert(id)
+        bonusQueued.insert(id)
+        pickVersions[id, default: 0] += 1
+    }
+
+    private func canQueueBonus(for id: Int) -> Bool {
+        isStorybookNight && pausedRemaining == nil && living.contains(id) && roles[id]?.isWerewolf == false
+            && actions[phase]?[id] == nil && !bonusUsed.contains(id)
+    }
+
+    public mutating func passInvitation(_ token: UUID, revision: Int, now: Date) throws {
+        guard revision == self.revision else { throw GameError.stale }
+        guard !timedActions, phase == .announcement, let id = credentials[token], speaker == id else {
+            throw GameError.unavailable
+        }
+        try narrationFinished(revision: revision, now: now)
+    }
+
     public mutating func submit(_ token: UUID, revision: Int, target: Int, now: Date) throws {
         guard self.revision == revision else { throw GameError.stale }
         guard pausedRemaining == nil, (!timedActions || deadline.map { now < $0 } == true),
@@ -211,28 +276,32 @@ public struct Game {
             guard previous == target else { throw GameError.alreadySubmitted }
             return
         }
-        guard targets(for: id).contains(target) else { throw GameError.invalidTarget }
+        guard targets(for: id).contains(target), !isStorybookNight || pendingPicks[id] == target else {
+            throw GameError.invalidTarget
+        }
         actions[phase, default: [:]][id] = target
         if phase == .ballot, !living.contains(id) { holdoutSpent = true }
     }
 
     public mutating func pause(now: Date) throws {
-        guard let deadline, pausedRemaining == nil else { throw GameError.unavailable }
-        pausedRemaining = max(0, deadline.timeIntervalSince(now))
+        guard canPause, pausedRemaining == nil else { throw GameError.unavailable }
+        pausedRemaining = max(0, deadline?.timeIntervalSince(now) ?? 0)
         self.deadline = nil
     }
 
     public mutating func resume(now: Date) throws {
         guard let pausedRemaining else { throw GameError.unavailable }
-        deadline = now.addingTimeInterval(pausedRemaining)
+        deadline = timedActions ? now.addingTimeInterval(pausedRemaining) : nil
         self.pausedRemaining = nil
     }
 
     // Call after the moderator has finished the matching spoken cue.
     public mutating func narrationFinished(revision: Int, now: Date) throws {
         guard revision == self.revision else { throw GameError.stale }
+        guard pausedRemaining == nil else { throw GameError.unavailable }
         switch phase {
         case .announcement:
+            if !timedActions { speaker = nil }
             if pendingDecoy { decoySpent = true }
             transition(.discussion, now: now, seconds: discussionSeconds)
         case .result:
@@ -258,7 +327,11 @@ public struct Game {
     }
 
     public mutating func excuseMissingAction(for id: Int) throws {
-        guard !timedActions, living.contains(id), targets(for: id).contains(0), actions[phase]?[id] == nil else { throw GameError.unavailable }
+        guard hasMissingAction(for: id) else { throw GameError.unavailable }
+        if isStorybookNight {
+            pendingPicks.removeValue(forKey: id)
+            pickVersions[id, default: 0] += 1
+        }
         actions[phase, default: [:]][id] = 0
     }
 
@@ -273,7 +346,9 @@ public struct Game {
             if !timedActions { transition(.speaker, now: now, seconds: 10) }
             else if seats.count == 4 && round == 1 { announce(now: now, attack: false) }
             else { transition(.firstChoice, now: now, seconds: 10) }
-        case .firstChoice: transition(.finalChoice, now: now, seconds: 12)
+        case .firstChoice:
+            if timedActions { transition(.finalChoice, now: now, seconds: 12) }
+            else { resolveNight(now: now) }
         case .finalChoice: transition(timedActions ? .speaker : .suspicion, now: now, seconds: timedActions ? 10 : 8)
         case .speaker: announce(now: now, attack: true)
         case .discussion: transition(.ballot, now: now, seconds: ballotSeconds)
@@ -295,13 +370,20 @@ public struct Game {
         let pack = living.contains(id) && roles[id]?.isWerewolf == true ? living.filter { roles[$0]?.isWerewolf == true } : []
         let options = targets(for: id)
         let choice = actions[phase]?[id]
+        let showDawn = !timedActions && [.announcement, .discussion, .ballot, .runoff].contains(phase)
         let hideRole = (phase == .reveal && ready.contains(id)) || phase == .introductions || phase == .openingRoundtable
         return PlayerView(room: publicView, id: id, role: hideRole ? nil : roles[id],
                           canAct: pausedRemaining == nil && (phase == .reveal ? !ready.contains(id) : choice == nil && !options.isEmpty),
                           targets: options, submitted: phase == .reveal ? ready.contains(id) : choice != nil,
                           choice: choice, pack: hideRole ? [] : pack.filter { $0 != id },
                           firstPicks: phase == .finalChoice ? (actions[.firstChoice] ?? [:]).filter { pack.contains($0.key) } : [:],
-                          ready: ready.contains(id), clue: phase == .openingRoundtable ? openingClues[id] : nil)
+                          ready: ready.contains(id), clue: phase == .openingRoundtable ? openingClues[id] : nil,
+                          pendingPick: isStorybookNight ? pendingPicks[id] : nil, pickVersion: pickVersions[id] ?? 0,
+                          packCounts: isStorybookNight ? tally(pack.compactMap { pendingPicks[$0] }) : [],
+                          canLookCloser: canQueueBonus(for: id), bonusQueued: isStorybookNight && bonusQueued.contains(id),
+                          dawnClues: showDawn ? dawnClues[id, default: []] : [],
+                          canPassInvitation: !timedActions && phase == .announcement && speaker == id,
+                          elimination: outcomes[id])
     }
 
     private var living: [Int] { seats.filter(\.alive).map(\.id) }
@@ -336,6 +418,10 @@ public struct Game {
 
     private mutating func resetRound() {
         actions.removeAll()
+        pendingPicks.removeAll()
+        pickVersions.removeAll()
+        bonusQueued.removeAll()
+        dawnClues.removeAll()
         suspicion = []
         votes = []
         runoff = []
@@ -361,17 +447,8 @@ public struct Game {
     private mutating func announce(now: Date, attack: Bool) {
         suspicion = tally(Array((actions[.suspicion] ?? [:]).values))
         if attack {
-            let pack = living.filter { roles[$0]?.isWerewolf == true }
-            let leaders = leaders(tally(pack.compactMap { finalChoice($0) }))
-            let protectors = living.filter { roles[$0] == .protector }
-            shields = Dictionary(uniqueKeysWithValues: protectors.compactMap { id in finalChoice(id).flatMap { $0 == 0 ? nil : (id, $0) } })
-            if !leaders.isEmpty {
-                let target = leaders[chooseIndex(leaders.count)]
-                if !shields.values.contains(target) {
-                    victim = target
-                    eliminate(target)
-                }
-            }
+            let picks = Dictionary(uniqueKeysWithValues: living.compactMap { id in finalChoice(id).map { (id, $0) } })
+            resolveAttack(picks)
         }
         if winner != nil { transition(.result, now: now); return }
         let suggestions = actions[.speaker] ?? [:]
@@ -386,6 +463,49 @@ public struct Game {
         transition(.announcement, now: now)
     }
 
+    private mutating func resolveNight(now: Date) {
+        let locked = actions[.firstChoice] ?? [:]
+        resolveAttack(locked)
+        if winner != nil { transition(.result, now: now); return }
+
+        let observers = living.filter { roles[$0]?.isWerewolf == false }
+        let event = events[(round - 1) % events.count]
+        let observations = event.observations.shuffled()
+        let bonuses = event.details.shuffled()
+        for (id, clue) in zip(observers, observations) {
+            dawnClues[id] = [clue]
+            if bonusQueued.contains(id),
+               let bonus = bonuses.first(where: { !clue.observation.contains($0.observation) }) {
+                dawnClues[id]?.append(bonus)
+            }
+        }
+        let nominations = observers.filter { roles[$0] != .protector }
+            .compactMap { locked[$0] }.filter { living.contains($0) }
+        let nominees = leaders(tally(nominations))
+        speaker = nominees.count == 1 ? nominees.first : nil
+        transition(speaker == nil ? .discussion : .announcement, now: now)
+    }
+
+    private mutating func resolveAttack(_ picks: [Int: Int]) {
+        let pack = living.filter { roles[$0]?.isWerewolf == true }
+        let candidates = leaders(tally(pack.compactMap { picks[$0] }.filter {
+            living.contains($0) && roles[$0]?.isWerewolf == false
+        }))
+        let protectors = living.filter { roles[$0] == .protector }
+        shields = Dictionary(uniqueKeysWithValues: protectors.compactMap { id in
+            guard let target = picks[id], living.contains(target), shields[id] != target else { return nil }
+            return (id, target)
+        })
+        if !candidates.isEmpty {
+            let target = candidates[chooseIndex(candidates.count)]
+            if !shields.values.contains(target) {
+                victim = target
+                outcomes[target] = .nightAttack
+                eliminate(target)
+            }
+        }
+    }
+
     private mutating func resolveBallot(now: Date) {
         votes = tally(Array((actions[phase] ?? [:]).values))
         let top = leaders(votes)
@@ -396,6 +516,7 @@ public struct Game {
         }
         if top.count == 1, let target = top.first {
             banished = target
+            outcomes[target] = .banishment
             if roles[target] == .holdout { holdoutBanished = true }
             allegiance = roles[target]?.isWerewolf == true ? .werewolves : .loyalists
             eliminate(target)
@@ -462,5 +583,81 @@ public struct OpeningClue: Codable, Equatable {
         Self(title: "A trail cut short", observation: "You saw the flour marks disappear where the path met wet stones.", image: 7),
         Self(title: "Light in the window", observation: "You saw amber light reflected in the mill’s upper window.", image: 8),
         Self(title: "A closed gate", observation: "On your way back, you saw the mill gate had swung shut.", image: 6),
+    ]
+}
+
+public struct DawnClue: Codable, Equatable {
+    public let event: String
+    public let observation: String
+    public let illustrations: [Illustration]
+
+    public struct Illustration: Codable, Equatable {
+        public let atlas: String
+        public let tile: Int
+        public let description: String
+    }
+
+    fileprivate struct Event {
+        let name: String
+        let facts: [Fact]
+
+        var details: [DawnClue] { facts.map { clue([$0]) } }
+
+        // Each observer gets a distinct pair of complementary facts about one event.
+        var observations: [DawnClue] {
+            facts.indices.flatMap { first in
+                facts.dropFirst(first + 1).map { clue([facts[first], $0]) }
+            }
+        }
+
+        private func clue(_ facts: [Fact]) -> DawnClue {
+            DawnClue(event: name, observation: facts.map(\.text).joined(separator: " "),
+                     illustrations: facts.map(\.art))
+        }
+    }
+
+    fileprivate struct Fact {
+        let text: String
+        let art: Illustration
+
+        init(_ text: String, _ atlas: String, _ tile: Int, _ description: String) {
+            self.text = text
+            art = Illustration(atlas: atlas, tile: tile, description: description)
+        }
+    }
+
+    fileprivate static let events: [Event] = [
+        Event(name: "At the footbridge", facts: [
+            Fact("The footbridge was lit even after the village lamps went out.", "village-scenes", 2, "A stone footbridge lit at night"),
+            Fact("Amber light gleamed on the water below the bridge.", "roles-and-clues", 8, "A glowing amber lantern"),
+            Fact("A brass key rested on a stone along the creek path.", "roles-and-clues", 6, "A brass key by the gate"),
+            Fact("Floury prints faded as they reached the water.", "roles-and-clues", 7, "White footprints alongside a creek"),
+            Fact("Someone had left a coil of rope on the far side.", "roles-and-clues", 5, "A villager holding a coil of rope"),
+            Fact("By sunrise the mill wheel was turning again.", "village-scenes", 3, "A mill wheel by the creek at dawn")
+        ]),
+        Event(name: "After the lantern parade", facts: [
+            Fact("One strand of lights stayed lit after the parade ended.", "village-scenes", 5, "Bright lanterns over the village street"),
+            Fact("Someone had carried an amber lantern to the edge of the square.", "roles-and-clues", 8, "An amber lantern"),
+            Fact("The fountain was still running when the square emptied.", "village-scenes", 0, "A fountain in the village square"),
+            Fact("Floury footprints led past the square without stopping.", "roles-and-clues", 7, "A trail of floury footprints"),
+            Fact("A lantern was left glowing at an empty seat.", "village-scenes", 1, "An outdoor table with lanterns and chairs"),
+            Fact("A spare brass key glinted near the gate.", "roles-and-clues", 6, "A key against a gate")
+        ]),
+        Event(name: "The early market", facts: [
+            Fact("A lamp was lit beside the mill before breakfast.", "roles-and-clues", 8, "A lantern by the mill wheel"),
+            Fact("There were fresh floury tracks heading toward the stalls.", "roles-and-clues", 7, "Footprints in flour along a path"),
+            Fact("Bread was already heading toward the square.", "roles-and-clues", 4, "A smiling baker holding a lantern"),
+            Fact("A rope lay beside the low stone steps.", "roles-and-clues", 5, "A ferryman with a thick blue rope"),
+            Fact("The pavilion was set before the market opened.", "village-scenes", 4, "An empty village pavilion at sunrise"),
+            Fact("The creek was bright by the time the mill started.", "village-scenes", 3, "A creek and mill in the morning light")
+        ]),
+        Event(name: "A light at the old mill", facts: [
+            Fact("A lantern flashed twice beside the old mill wheel.", "roles-and-clues", 8, "An amber lantern at a mill"),
+            Fact("The mill gate opened briefly after the light appeared.", "roles-and-clues", 6, "A wooden mill gate beside a brass key"),
+            Fact("Floury footprints went away from the gate.", "roles-and-clues", 7, "A chain of footprints curving away"),
+            Fact("The footbridge lamps were still visible across the water.", "village-scenes", 2, "Lit houses and a bridge in the moonlight"),
+            Fact("The village table was empty even though its lanterns were lit.", "village-scenes", 1, "An empty table under warm lanterns"),
+            Fact("At sunrise the wheel cast a shadow across the creek.", "village-scenes", 3, "A water wheel in morning light")
+        ])
     ]
 }
