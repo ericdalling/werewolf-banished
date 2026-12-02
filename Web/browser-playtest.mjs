@@ -79,7 +79,7 @@ try {
     await first.tab.goto(root + '/?room=' + code)
     await first.tab.getByText('You’re ready. Waiting for the village.').waitFor()
     assert.equal(await first.tab.locator('.character h3').innerText(), portrait)
-    assert.equal((await snap()).room.readyCount, 1)
+    await until(async () => (await snap())?.room.readyCount === 1)
     await Promise.all(seats.slice(1).map(seat => seat.tab.getByRole('button', { name: 'Ready' }).click()))
     let shared = await phase('introductions')
     for (let index = 0; index < seats.length; index++) {
