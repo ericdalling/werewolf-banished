@@ -148,38 +148,40 @@ struct HostView: View {
 
     private var game: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(host.cue.isEmpty ? phaseTitle : host.cue).font(.headline)
-            if let deadline = host.view.deadline {
-                TimelineView(.periodic(from: .now, by: 0.25)) { context in
-                    Text("\(max(0, Int(ceil(deadline.timeIntervalSince(context.date))))) s")
-                        .font(.title.monospacedDigit())
-                }
+            Text(phaseTitle).font(.largeTitle.bold())
+            if host.view.phase == .firstChoice {
+                storyImage("village-scenes", tile: 2, columns: 3, height: 185)
             }
+            if [.announcement, .discussion].contains(host.view.phase) {
+                storyImage("village-scenes", tile: 3, columns: 3, height: 185)
+            }
+            if !host.cue.isEmpty { Text(host.cue).font(.title2) }
             if host.view.paused { Text("Paused") }
             recoveryControls
             roster
-            if !host.view.suspicion.isEmpty {
-                Text("Suspicion · \(host.view.suspicion.reduce(0) { $0 + $1.count }) picks")
-                Text(host.view.suspicion.filter { $0.id != host.view.victim }.map { "\(host.name($0.id)): \($0.count)" }.joined(separator: "  "))
-                if let victim = host.view.victim, let picks = host.view.suspicion.first(where: { $0.id == victim }) {
-                    Text("\(picks.count) picks for the victim")
-                }
-            }
             if !host.view.votes.isEmpty {
                 Text("Banishment · " + host.view.votes.map { "\(host.name($0.id)): \($0.count)" }.joined(separator: "  "))
             }
             if let error = host.error { Text(error).foregroundStyle(.orange) }
             HStack {
-                if [.announcement, .result].contains(host.view.phase) { Button("Continue") { host.continueReveal() } }
-                if host.view.phase == .discussion { Button("Open banishment vote") { host.endDiscussion() } }
+                if host.view.phase == .announcement {
+                    Button("Open the floor") { host.continueReveal() }.disabled(host.view.paused)
+                }
+                if host.view.phase == .result { Button("Continue") { host.continueReveal() } }
+                if host.view.phase == .discussion {
+                    Button("Open banishment vote") { host.endDiscussion() }.disabled(host.view.paused)
+                }
                 if host.view.paused { Button("Resume") { host.resume() } }
-                else if host.view.deadline != nil { Button("Pause") { host.pause() } }
+                else if host.canPause { Button("Pause") { host.pause() } }
                 if host.view.phase == .finished {
                     Button("Rematch") { host.start() }
                     Button("Return to lobby") { host.lobby() }
                 }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var recoveryControls: some View {
@@ -196,10 +198,12 @@ struct HostView: View {
 
     private var phaseTitle: String {
         switch host.view.phase {
-        case .lobby: return "Join with 4 or 6–20 players"
-        case .reveal: return "Check your role and tap Ready"
-        case .suspicion, .firstChoice, .finalChoice, .speaker: return "Make your private choice"
-        case .discussion: return "Roundtable"
+        case .firstChoice: return "Night \(host.view.round)"
+        case .announcement, .discussion: return "Dawn \(host.view.round)"
+        case .ballot: return "Banishment vote"
+        case .runoff: return "Runoff vote"
+        case .result: return "Village result"
+        case .finished: return "Game over"
         default: return host.view.phase.rawValue.capitalized
         }
     }
@@ -209,8 +213,11 @@ struct HostView: View {
             ForEach(host.view.seats, id: \.id) { seat in
                 VStack(alignment: .leading) {
                     Text(host.name(seat.id)).strikethrough(!seat.alive)
-                    if seat.alive && [.firstChoice, .finalChoice, .suspicion, .speaker, .ballot, .runoff].contains(host.view.phase) {
-                        Button("Excuse missing action") { host.excuseMissingAction(seat.id) }
+                    if seat.alive && host.disconnectedSeats.contains(seat.id) {
+                        Text("Phone disconnected").font(.caption).foregroundStyle(.yellow)
+                        if host.canExcuse(seat.id) {
+                            Button("Excuse missing action") { host.excuseMissingAction(seat.id) }
+                        }
                     }
                     if let role = host.view.roles?[seat.id] { Text(role.rawValue.capitalized).font(.caption) }
                 }
