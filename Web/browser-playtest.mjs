@@ -300,9 +300,14 @@ try {
   assert.equal(new Set(rematch.room.seats.map(seat => seat.character?.id)).size, count)
   assert.ok(rematch.room.seats.every(seat => seat.character?.id !== undefined))
   if (count === 5) {
-    assert.equal(rematchRoles.filter(role => role.includes('Werewolf')).length, 1)
-    assert.equal(rematchRoles.filter(role => role.includes('Protector')).length, 1)
-    assert.equal(rematchRoles.filter(role => role.includes('Loyalist')).length, 3)
+    // The Protector's heading also includes "Loyalist"; compare complete role labels.
+    assert.deepEqual(rematchRoles.sort(), [
+      'Your role is Loyalist',
+      'Your role is Loyalist',
+      'Your role is Loyalist',
+      'Your role is Loyalist · Protector',
+      'Your role is Werewolf',
+    ])
   }
   console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch passed.`)
 } finally {
