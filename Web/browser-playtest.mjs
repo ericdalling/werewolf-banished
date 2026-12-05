@@ -130,7 +130,8 @@ try {
     await lock(seat)
   }
 
-  const count = { quick: 4, standard: 6, pack: 8 }[process.argv[3]]
+  const count = { quick: 4, five: 5, standard: 6, pack: 8 }[process.argv[3]]
+  assert.ok(count, "Unknown browser playtest mode")
   const seats = await joinSeats(count)
   await capture(seats[0].tab, '02-lobby')
   await reveal(seats)
@@ -138,6 +139,11 @@ try {
   const [wolf, packmate] = wolves
   const protector = seats.find(seat => seat.role === 'protector')
   const ordinary = seats.filter(seat => seat.role === 'loyalist')
+  if (count === 5) {
+    assert.equal(wolves.length, 1)
+    assert.ok(protector)
+    assert.equal(ordinary.length, 3)
+  }
   const [observer, firstTarget, secondTarget] = ordinary
   await wolf.tab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
   await observer.tab.getByRole('heading', { name: 'Who should speak first?' }).waitFor()
@@ -208,6 +214,11 @@ try {
     assert.equal(invite.room[field], undefined)
   }
   const victim = invite.room.seats.find(seat => seat.id === invite.room.victim)?.name
+  if (count === 5) {
+    assert.notEqual(attack, skip, 'The wolf must attack the shielded player')
+    assert.equal(attack, firstTarget.name)
+    assert.equal(invite.room.seats.filter(seat => seat.alive).length, 5, 'The shield must prevent elimination')
+  }
   if (packmate) assert.ok([firstTarget.name, secondTarget.name].includes(victim))
   else assert.equal(victim, undefined)
   if (victim) {
@@ -274,11 +285,26 @@ try {
   }
   assert.equal(result.room.winner, 'loyalists')
   await command('continue')
-  await phase('finished')
+  const finished = await phase('finished')
   await command('start')
-  await phase('reveal')
-  await Promise.all(seats.map(seat => seat.tab.getByRole('heading', { name: /Your role is/ }).waitFor()))
-  console.log('Opening, night selection/revision and lock-in, refresh, recovery, dawn, runoff, and rematch passed.')
+  const rematch = await phase('reveal')
+  const rematchRoles = await Promise.all(seats.map(seat =>
+    seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()))
+  assert.ok(rematch.room.revision > finished.room.revision)
+  assert.equal(rematch.room.readyCount, 0)
+  assert.equal(rematch.room.winner, undefined)
+  assert.equal(rematch.room.seats.length, count)
+  assert.deepEqual(rematch.room.seats.map(({ id, name }) => [id, name]),
+    finished.room.seats.map(({ id, name }) => [id, name]))
+  assert.equal(rematch.room.seats.filter(seat => seat.alive).length, count)
+  assert.equal(new Set(rematch.room.seats.map(seat => seat.character?.id)).size, count)
+  assert.ok(rematch.room.seats.every(seat => seat.character?.id !== undefined))
+  if (count === 5) {
+    assert.equal(rematchRoles.filter(role => role.includes('Werewolf')).length, 1)
+    assert.equal(rematchRoles.filter(role => role.includes('Protector')).length, 1)
+    assert.equal(rematchRoles.filter(role => role.includes('Loyalist')).length, 3)
+  }
+  console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch passed.`)
 } finally {
   await browser.close()
 }

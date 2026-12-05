@@ -86,7 +86,7 @@ struct HostView: View {
             case .lobby:
                 Text("Gather the village").font(.largeTitle.bold())
                 storyImage("village-scenes", tile: 0, columns: 3, height: 185)
-                Text("Join with 4 or 6–20 players.").font(.headline)
+                Text("Join with 4–20 players.").font(.headline)
                 roster
                 Button("Start game") { host.start() }
                     .disabled((try? Game.roles(for: view.seats.count)) == nil)
