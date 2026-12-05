@@ -135,7 +135,7 @@ public struct Game {
 
     public static func roles(for count: Int) throws -> [Role] {
         if count == 4 { return [.werewolf, .loyalist, .loyalist, .loyalist] }
-        guard (6...20).contains(count) else { throw GameError.invalidCount }
+        guard (5...20).contains(count) else { throw GameError.invalidCount }
         var result = Array(repeating: Role.werewolf, count: count / 4)
         if count >= 16 { result[0] = .decoy }
         result += Array(repeating: .protector, count: count >= 16 ? 2 : 1)

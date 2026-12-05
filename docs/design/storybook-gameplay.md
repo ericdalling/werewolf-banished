@@ -17,7 +17,7 @@ Deal each player a unique public identity independently of their secret role. Di
 
 The opening uses the approved storybook atlases and the 20 public character descriptions from pages 11–12. The private opening observations all describe a single event by the mill and creek after dusk. The brass key, flour tracks, and amber lantern illustrations connect observations by subject. Several characters can account for each subject.
 
-As an interim handoff, **Continue** starts the two-tap night in both production Quick Play (four seats) and Standard (six to twenty). The legacy timed rules configuration still begins with its opening suspicion poll. The optional roundtable itself has no ballots, timer, or assigned speaker. The mode-specific first binding phase remains open for a later decision. See [#6](https://github.com/ericdalling/werewolf-banished/issues/6), [#15](https://github.com/ericdalling/werewolf-banished/issues/15), and the physical gate [#3](https://github.com/ericdalling/werewolf-banished/issues/3).
+As an interim handoff, **Continue** starts the two-tap night in both production Quick Play (four seats) and Standard (five to twenty). The legacy timed rules configuration still begins with its opening suspicion poll. The optional roundtable itself has no ballots, timer, or assigned speaker. The mode-specific first binding phase remains open for a later decision. See [#6](https://github.com/ericdalling/werewolf-banished/issues/6), [#15](https://github.com/ericdalling/werewolf-banished/issues/15), and the physical gate [#3](https://github.com/ericdalling/werewolf-banished/issues/3).
 
 ## Night actions and pack coordination
 
@@ -42,7 +42,7 @@ As an interim handoff, **Continue** starts the two-tap night in both production 
 
 ### Priority 2 compatibility and tuning
 
-- Quick Play (four seats) and Standard (six to twenty) keep their current immediate elimination, private abstention, plurality ballot, one runoff, allegiance reveal, and victory rules. The separate Small Village ruleset is pending in [#15](https://github.com/ericdalling/werewolf-banished/issues/15), including wound visibility and balance. Both shipping modes use the same night and dawn flow.
+- Quick Play (four seats) and Standard (five to twenty) keep their current immediate elimination, private abstention, plurality ballot, one runoff, allegiance reveal, and victory rules. The separate Small Village ruleset is pending in [#15](https://github.com/ericdalling/werewolf-banished/issues/15), including wound visibility and balance. Both shipping modes use the same night and dawn flow. Five-player Standard deals one Werewolf, one Protector, and three Loyalists.
 - A locked nomination from a surviving ordinary Loyalist or Holdout can invite any other surviving player. A tie or no preference opens the floor. The invitee can pass on their phone, and the host can open the floor when the player is finished.
 - Look Closer gives each living Loyalist-aligned player one bonus observation per match. They queue it before locking in and receive it at dawn if they survive. Werewolves can expand their own aggregate pack display with the same button. Rematch resets the bonus. This uses the proposed once-per-match limit.
 - Dawn uses a shuffled deck of four public-setting events. Each living Loyalist gets a distinct pair of illustrated facts from that event. The events rotate without repeats until the deck is exhausted. Clues describe events independently of the attack and sometimes point to ordinary village activity.

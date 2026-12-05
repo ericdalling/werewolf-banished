@@ -260,8 +260,8 @@ final class GameTests: XCTestCase {
     }
 
     func testRoleCounts() throws {
-        for count in [0, 3, 5, 21] { XCTAssertThrowsError(try Game.roles(for: count)) }
-        for count in [4] + Array(6...20) {
+        for count in [0, 1, 2, 3, 21] { XCTAssertThrowsError(try Game.roles(for: count)) }
+        for count in 4...20 {
             let roles = try Game.roles(for: count)
             XCTAssertEqual(roles.count, count)
             XCTAssertEqual(roles.filter(\.isWerewolf).count, count / 4)
@@ -269,6 +269,37 @@ final class GameTests: XCTestCase {
             XCTAssertEqual(roles.filter { $0 == .holdout }.count, count >= 12 ? 1 : 0)
             XCTAssertEqual(roles.filter { $0 == .decoy }.count, count >= 16 ? 1 : 0)
         }
+    }
+
+    func testLobbyStartsAtEverySupportedCount() throws {
+        var lobby = Game()
+        let seats = try (1...20).map { try lobby.join("Player \($0)") }
+        XCTAssertThrowsError(try lobby.join("Player 21"))
+        XCTAssertEqual(lobby.publicView.seats.count, 20)
+        for count in 0...20 {
+            var room = Game()
+            let credentials = try (0..<count).map { try room.join("Player \($0 + 1)") }
+            if count < 4 {
+                XCTAssertThrowsError(try room.start(now: now))
+                XCTAssertEqual(room.phase, .lobby)
+                continue
+            }
+            try room.start(now: now)
+            XCTAssertEqual(room.phase, .reveal)
+            XCTAssertEqual(room.publicView.seats.count, count)
+            XCTAssertEqual(Set(room.publicView.seats.compactMap { $0.character?.id }).count, count)
+            XCTAssertEqual(try credentials.compactMap { try room.playerView($0).role }.count, count)
+        }
+        XCTAssertEqual(seats.count, 20)
+    }
+
+    func testFivePlayersUseStandardRoleMix() throws {
+        XCTAssertEqual(try Game.roles(for: 5), [.werewolf, .protector, .loyalist, .loyalist, .loyalist])
+        let (game, seats) = try start(5, timed: false)
+        let roles = try seats.compactMap { try game.playerView($0).role }
+        XCTAssertEqual(roles.filter { $0 == .werewolf }.count, 1)
+        XCTAssertEqual(roles.filter { $0 == .protector }.count, 1)
+        XCTAssertEqual(roles.filter { $0 == .loyalist }.count, 3)
     }
 
     func testQuickPlayAllFourVoteBeforeAnyAttack() throws {

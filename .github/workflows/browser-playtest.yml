@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [quick, standard, pack]
+        mode: [quick, five, standard, pack]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
