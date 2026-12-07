@@ -34,6 +34,16 @@ try {
     await rename(join(dir, 'next'), join(dir, 'command'))
   }
 
+  async function reopenFromHostQR(seat) {
+    const oldTab = seat.tab
+    const reopened = await oldTab.context().newPage()
+    reopened.on('pageerror', error => console.error(error))
+    await reopened.goto(root + '/?room=' + code)
+    await oldTab.close()
+    seat.tab = reopened
+    return reopened
+  }
+
   async function page(manual = false) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
     const tab = await context.newPage()
@@ -182,6 +192,17 @@ try {
   await wolf.tab.reload()
   await wolf.tab.getByText(/Choice locked in/).waitFor()
 
+  // Rescanning can open a new tab: reuse browser storage, not the old page's session state.
+  const lockedRevision = (await snap()).room.revision
+  const lockedTab = await reopenFromHostQR(wolf)
+  await lockedTab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
+  await lockedTab.getByText(/Choice locked in/).waitFor()
+  assert.equal(await button(wolf, 'Lock In').count(), 0)
+  const lockedRoom = (await snap()).room
+  assert.equal(lockedRoom.revision, lockedRevision)
+  assert.deepEqual(lockedRoom.seats.filter(seat => seat.name === wolf.name).map(seat => seat.id), [wolfID])
+  assert.equal(lockedRoom.seats.length, count)
+
   const recovered = await page()
   await recovered.getByRole('button', { name: 'Rejoin existing seat' }).click()
   await recovered.getByRole('button', { name: wolf.name, exact: true }).click()
@@ -247,6 +268,10 @@ try {
   const discussion = await phase('discussion')
   assert.equal(discussion.room.speaker, undefined)
   assert.match(discussion.cue, /The floor is open/)
+  const dawnTab = await reopenFromHostQR(wolf)
+  await dawnTab.getByRole('heading', { name: 'The floor is open' }).waitFor()
+  assert.equal(await dawnTab.getByText(/Choice locked in/).count(), 0)
+  assert.equal(await dawnTab.locator('.dawn-clue').count(), 0)
   await command('vote')
   await phase('ballot')
   const tiePeer = loyalists[0]
