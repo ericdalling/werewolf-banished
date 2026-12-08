@@ -23,6 +23,9 @@ targets:
       - path: Apps/Shared/ControllerWeb
         type: folder
         buildPhase: resources
+      - path: Assets/Narration
+        type: folder
+        buildPhase: resources
       - path: Apps/Controller
       - path: Sources/BanishedRules
     settings:
@@ -39,6 +42,9 @@ targets:
       - path: Apps/Shared
         excludes: [ControllerWeb]
       - path: Apps/Shared/ControllerWeb
+        type: folder
+        buildPhase: resources
+      - path: Assets/Narration
         type: folder
         buildPhase: resources
       - path: Apps/TV

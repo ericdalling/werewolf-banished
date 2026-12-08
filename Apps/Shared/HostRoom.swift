@@ -3,7 +3,7 @@ import Darwin
 import Foundation
 import SwiftUI
 
-final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
+final class HostRoom: NSObject, ObservableObject {
     @Published private(set) var view: PublicView
     @Published private(set) var error: String?
     @Published private(set) var cue = ""
@@ -36,8 +36,7 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         } else { recoveryResults[request.id] = "denied" }
     }
     private var server: RoomServer?
-    private let narrator = AVSpeechSynthesizer()
-    private var narration: (AVSpeechUtterance, Int)?
+    private let narrator = AVQueuePlayer()
     private var lastPhase = Phase.lobby
     private var timer: Timer?
     private let port: UInt16 = 8765
@@ -45,7 +44,6 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     override init() {
         view = game.publicView
         super.init()
-        narrator.delegate = self
     }
 
     func open() {
@@ -120,24 +118,40 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         let latest = game.publicView
         view = latest
         guard latest.phase != lastPhase else { return }
+        let previousPhase = lastPhase
         lastPhase = latest.phase
+        // Let a victory clip finish on the final screen, but stop old cues on all other transitions.
+        if latest.phase != .finished { stopNarration() }
         switch latest.phase {
-        case .openingRoundtable: speak(Game.openingInvitation)
+        case .openingRoundtable: speak(Game.openingInvitation, clips: [.opening])
         case .announcement, .discussion:
             let outcome = latest.victim.map { "\(playerName($0)) was eliminated overnight." } ?? "Everyone survived the night."
             let prompt = latest.speaker.map {
                 "\(playerName($0)), would you like to open? You can share, ask a question, or pass."
             } ?? "The floor is open. Share what you noticed, ask a question, or listen."
-            speak("\(outcome) \(prompt)")
-        case .firstChoice: speak("Read your private instructions. Choose on your phone, then lock in.")
-        case .ballot: speak("Cast your private banishment vote. The player with the most votes is banished. A tie goes to a runoff.")
-        case .runoff: speak("The vote tied. Vote among the tied players. If it ties again, nobody is banished.")
+            var clips: [NarrationClip] = []
+            if latest.phase == .announcement || previousPhase != .announcement {
+                clips.append(latest.victim == nil ? .dawnSafe : .dawnLoss)
+            }
+            clips.append(latest.speaker == nil ? .floorOpen : .speakerInvitation)
+            speak("\(outcome) \(prompt)", clips: clips)
+        case .firstChoice: speak("Read your private instructions. Choose on your phone, then lock in.", clips: [.privateChoice])
+        case .ballot: speak("Cast your private banishment vote. The player with the most votes is banished. A tie goes to a runoff.", clips: [.ballot])
+        case .runoff: speak("The vote tied. Vote among the tied players. If it ties again, nobody is banished.", clips: [.runoff])
         case .result:
             let result = latest.banished.map { "\(name($0)) was banished. They were \(latest.allegiance == .werewolves ? "a Werewolf" : "a Loyalist")." }
                 ?? (latest.winner != nil ? latest.victim.map { "\(playerName($0)) was eliminated overnight." } : nil)
                 ?? "Nobody was banished."
             let winner = latest.winner.map { $0 == .werewolves ? " The Werewolves win." : " The Loyalists win." } ?? ""
-            speak(result + winner)
+            let outcome: NarrationClip
+            if latest.banished != nil {
+                outcome = latest.allegiance == .werewolves ? .banishedWerewolf : .banishedLoyalist
+            } else {
+                outcome = latest.winner != nil && latest.victim != nil ? .dawnLoss : .noBanishment
+            }
+            var clips = [outcome]
+            if let winner = latest.winner { clips.append(winner == .werewolves ? .werewolvesWin : .loyalistsWin) }
+            speak(result + winner, clips: clips)
         case .finished: break
         default: cue = ""
         }
@@ -151,31 +165,21 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
         view.seats.first(where: { $0.id == id })?.name ?? ""
     }
 
-    private func speak(_ text: String, advance: Bool = false) {
+    private func stopNarration() {
+        narrator.pause()
+        narrator.removeAllItems()
+    }
+
+    private func speak(_ text: String, clips: [NarrationClip]) {
         cue = text
-        let utterance = AVSpeechUtterance(string: text)
-        if advance {
-            let revision = view.revision
-            narration = (utterance, revision)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
-                self?.finishNarration(revision: revision)
-            }
+        // Narration is a cue, not a game clock. Missing audio must not block the host.
+        for clip in clips {
+            guard let url = Bundle.main.url(forResource: clip.rawValue, withExtension: "mp3",
+                                            subdirectory: "Narration") else { continue }
+            let item = AVPlayerItem(url: url)
+            if narrator.canInsert(item, after: nil) { narrator.insert(item, after: nil) }
         }
-        narrator.stopSpeaking(at: .immediate)
-        narrator.speak(utterance)
-    }
-
-    func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let (current, revision) = self.narration, current === utterance else { return }
-            self.finishNarration(revision: revision)
-        }
-    }
-
-    private func finishNarration(revision: Int) {
-        guard narration?.1 == revision else { return }
-        narration = nil
-        perform { try game.narrationFinished(revision: revision, now: Date()) }
+        if narrator.currentItem != nil { narrator.play() }
     }
 
     private struct Input: Decodable {
