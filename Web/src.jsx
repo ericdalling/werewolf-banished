@@ -6,7 +6,7 @@ const initialCode = new URLSearchParams(location.search).get('room') || ''
 const seatKey = code => 'banished-seat:' + (code || 'manual')
 const key = seatKey(initialCode)
 const openingPhases = ['reveal', 'introductions', 'openingRoundtable']
-const roleNames = { werewolf: 'Werewolf', decoy: 'Werewolf · Decoy', protector: 'Loyalist · Protector', loyalist: 'Loyalist', holdout: 'Loyalist · Holdout' }
+const roleNames = { werewolf: 'Werewolf', decoy: 'Werewolf · Decoy', protector: 'Protector', loyalist: 'Loyalist', holdout: 'Loyalist · Holdout' }
 
 function Illustration({ atlas, tile, columns, rows, label, wide = false }) {
   const style = {
@@ -43,7 +43,7 @@ function Character({ seat }) {
 const roleHelp = {
   werewolf: 'Help the pack win while keeping your allegiance secret.',
   decoy: 'Help the pack win while keeping your allegiance secret. Packmates see you as a Werewolf.',
-  protector: 'Keep the village safe. You can shield yourself, and must change whom you shield each night.',
+  protector: 'You can protect one player every night. You may choose yourself, but you can’t shield the same person two nights in a row.',
   loyalist: 'Find and banish the Werewolves through discussion and voting.',
   holdout: 'Help the village find the Werewolves. If banished, you can vote once on a later regular ballot.'
 }
@@ -54,9 +54,9 @@ function actionHelp(phase, role) {
         title: 'Choose an attack target', detail: 'The pack attacks the player with the most locked picks. A tie is decided at random.'
       }
       if (role === 'protector') return {
-        title: 'Choose a player to shield', detail: 'Your shield can block tonight’s attack. You can shield yourself if eligible.'
+        title: 'Protect a player', detail: 'Choose someone to shield from tonight’s attack, or skip. You can shield yourself, but not the same person two nights in a row.'
       }
-      return { title: 'Who should speak first?', detail: 'Nominate someone to invite at dawn. They may pass. This choice cannot banish anyone.' }
+      return { title: 'Who should speak first?', detail: 'This is a speaking nomination, not protection. You can invite someone to speak at dawn, or skip. They can pass.' }
     case 'ballot': return {
       title: 'Who should be banished?', detail: 'The player with the most votes is banished and their team is revealed. A tie for first goes to a runoff.'
     }
@@ -248,6 +248,7 @@ function Controller() {
         <Illustration atlas="roles-and-clues" tile={view.role === 'werewolf' || view.role === 'decoy' ? 1 : 0}
           columns={3} rows={3} label={`${roleNames[view.role]} team illustration`} />
         <h1>Your role is {roleNames[view.role]}</h1>
+        {view.role === 'protector' && <p className="eyebrow">Team: Loyalists</p>}
         <p>{roleHelp[view.role]}</p>
         {view.pack.length > 0 && <p>Packmates: {view.pack.map(id => `${name(id)} (Werewolf)`).join(', ')}</p>}
         <button className="primary" disabled={busy || !!connection} onClick={() => submit(null)}>{busy ? 'Getting ready…' : 'Ready'}</button>
@@ -309,7 +310,7 @@ function Controller() {
           </div>
         </>}
       </section>}
-      {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. Waiting for the next step.</p>}
+      {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. {night && view.role === 'protector' ? (view.choice === 0 ? 'You skipped protection tonight.' : 'Your protection choice is private.') : 'Waiting for the next step.'}</p>}
       {!dawn && !!view.dawnClues.length && <details>
         <summary>Review your private observations</summary>
         <DawnClues clues={view.dawnClues} />

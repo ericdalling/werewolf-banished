@@ -12,6 +12,6 @@ Werewolf includes a synthetic English storyteller on iPad, iPhone, and Apple TV.
 
 Run `swift test` for the authoritative rules. Run `bash scripts/generate_controller.sh`, generate the branding catalogs as in Apple CI, and run `xcodegen generate` before building the iOS and tvOS targets. The JavaScript prototype under `mvp/` remains a historical reference and is outside the shipped controller.
 
-See [the roadmap](https://github.com/users/ericdalling/projects/3) and [physical playtest checklist](https://github.com/ericdalling/werewolf-banished/issues/3).
+See the [project board](https://github.com/users/ericdalling/projects/3), the [current family playtest priorities](docs/design/storybook-gameplay.md#current-family-playtest-priorities), and the [physical playtest checklist](https://github.com/ericdalling/werewolf-banished/issues/3).
 
 The [storybook gameplay specification](docs/design/storybook-gameplay.md) and [UI storyboard](docs/design/Werewolf-Banished-UI-Storyboard.pdf) record the planned host and controller redesign.
