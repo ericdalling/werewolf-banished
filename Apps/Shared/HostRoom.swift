@@ -154,6 +154,21 @@ final class HostRoom: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     private func speak(_ text: String, advance: Bool = false) {
         cue = text
         let utterance = AVSpeechUtterance(string: text)
+        let voices = AVSpeechSynthesisVoice.speechVoices()
+        let candidates = voices.map { voice in
+            let quality: NarrationVoicePreference.Quality
+            switch voice.quality {
+            case .premium: quality = .premium
+            case .enhanced: quality = .enhanced
+            default: quality = .basic
+            }
+            return NarrationVoicePreference.Candidate(
+                identifier: voice.identifier, language: voice.language, quality: quality
+            )
+        }
+        if let index = NarrationVoicePreference.preferredIndex(in: candidates) {
+            utterance.voice = voices[index]
+        }
         if advance {
             let revision = view.revision
             narration = (utterance, revision)

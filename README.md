@@ -4,6 +4,10 @@ The Swift host owns room state, rules, deadlines, votes, and private role views.
 
 Start with any player count from 4 to 20. Four players use Quick Play; five or more use Standard. Five-player Standard deals one Werewolf, one Protector, and three Loyalists.
 
+## Host narration
+
+Narration uses Apple's installed English voices. The host prefers a Premium voice, then Enhanced, and otherwise keeps the system default. Voice downloads and which voices Apple exposes vary by device. On iPad, check Settings → Accessibility → Read & Speak → Voices (or Spoken Content on older versions). No extra download is required to play; the app does not send narration text to a voice service.
+
 ## Development
 
 Run `swift test` for the authoritative rules. Run `bash scripts/generate_controller.sh`, generate the branding catalogs as in Apple CI, and run `xcodegen generate` before building the iOS and tvOS targets. The JavaScript prototype under `mvp/` remains a historical reference and is outside the shipped controller.
