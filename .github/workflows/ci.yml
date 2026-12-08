@@ -40,6 +40,7 @@ jobs:
           mkdir -p dist
           APP=$(find build/Build/Products -maxdepth 2 -name "$SCHEME.app" -print -quit)
           test -n "$APP"
+          bash scripts/verify_narration.sh "$APP"
           ditto -c -k --keepParent "$APP" "dist/$SCHEME.zip"
       - uses: actions/upload-artifact@v4
         with:
