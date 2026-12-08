@@ -153,6 +153,11 @@ try {
     assert.equal(wolves.length, 1)
     assert.ok(protector)
     assert.equal(ordinary.length, 3)
+    await protector.tab.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
+    for (const loyalist of ordinary) {
+      await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
+      assert.equal(await loyalist.tab.getByRole('heading', { name: 'Protect a player', exact: true }).count(), 0)
+    }
   }
   const [observer, firstTarget, secondTarget] = ordinary
   await wolf.tab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
@@ -284,8 +289,22 @@ try {
   await phase('firstChoice')
   await observer.tab.getByRole('heading', { name: 'Who should speak first?' }).waitFor()
   assert.equal(await button(observer, 'Look Closer').count(), 0)
-  await Promise.all(alive.map(seat => pick(seat, skip)))
-  await phase('discussion')
+  if (count === 5) {
+    const resumedProtector = await reopenFromHostQR(protector)
+    await resumedProtector.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
+    assert.equal(await target(protector, firstTarget.name).count(), 0, 'Prior shield target is not eligible on consecutive nights')
+    for (const loyalist of ordinary) {
+      await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
+      assert.equal(await loyalist.tab.getByRole('heading', { name: 'Protect a player', exact: true }).count(), 0)
+    }
+    await Promise.all(alive.map(seat => pick(seat, seat === wolf || seat === protector ? secondTarget.name : skip)))
+    const protectedAgain = await phase('discussion')
+    assert.equal(protectedAgain.room.victim, undefined)
+    assert.equal(protectedAgain.room.seats.filter(seat => seat.alive).length, 5, 'A different shield must prevent elimination on night two')
+  } else {
+    await Promise.all(alive.map(seat => pick(seat, skip)))
+    await phase('discussion')
+  }
   const nextClue = observer.tab.locator('.dawn-clue').first()
   await nextClue.waitFor()
   assert.notEqual(await nextClue.locator('h2').innerText(), dawnEvents[0].event)
@@ -325,12 +344,11 @@ try {
   assert.equal(new Set(rematch.room.seats.map(seat => seat.character?.id)).size, count)
   assert.ok(rematch.room.seats.every(seat => seat.character?.id !== undefined))
   if (count === 5) {
-    // The Protector's heading also includes "Loyalist"; compare complete role labels.
     assert.deepEqual(rematchRoles.sort(), [
       'Your role is Loyalist',
       'Your role is Loyalist',
       'Your role is Loyalist',
-      'Your role is Loyalist · Protector',
+      'Your role is Protector',
       'Your role is Werewolf',
     ])
   }
