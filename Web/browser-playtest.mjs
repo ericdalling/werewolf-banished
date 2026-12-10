@@ -72,7 +72,7 @@ try {
     await phase('reveal')
     await Promise.all(seats.map(async seat => {
       const heading = await seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()
-      seat.role = heading.includes('Werewolf') ? 'werewolf' : heading.includes('Protector') ? 'protector' : 'loyalist'
+      seat.role = heading.includes('Werewolf') ? 'werewolf' : heading.includes('Protector') ? 'protector' : heading.includes('Holdout') ? 'holdout' : 'loyalist'
       if (seat.role !== 'werewolf') assert.equal(await seat.tab.getByText('Packmates:').count(), 0)
       const button = await seat.tab.getByRole('button', { name: 'Ready' }).boundingBox()
       assert.ok(button.height >= 44)
@@ -147,224 +147,301 @@ try {
     await lock(seat)
   }
 
-  const count = { quick: 4, five: 5, standard: 6, pack: 8 }[process.argv[3]]
+  async function verifyHoldout(seats) {
+    const holdouts = seats.filter(seat => seat.role === 'holdout')
+    assert.equal(holdouts.length, 1)
+    const [holdout] = holdouts
+    const wolf = seats.find(seat => seat.role === 'werewolf')
+    const [nightVictim, witness, otherCandidate] = seats.filter(seat => seat.role === 'loyalist')
+    assert.ok(wolf && nightVictim && witness && otherCandidate)
+    const ballotHeading = seat => seat.tab.getByRole('heading', { name: 'Who should be banished?', exact: true })
+    const banishedHeading = () => holdout.tab.getByRole('heading', { name: 'You were banished', exact: true })
+
+    // Banish the Holdout normally, then verify they cannot act during the next night.
+    await Promise.all(seats.map(seat => pick(seat, skip)))
+    await phase('discussion')
+    await command('vote')
+    await phase('ballot')
+    await Promise.all(seats.map(seat => pick(seat, seat === holdout ? skip : holdout.name)))
+    const firstResult = await phase('result')
+    assert.equal(firstResult.room.banished, firstResult.room.seats.find(seat => seat.name === holdout.name).id)
+    assert.equal(firstResult.room.allegiance, 'loyalists')
+    assert.equal(firstResult.room.roles, undefined)
+    await banishedHeading().waitFor()
+    await command('continue')
+    await phase('firstChoice')
+    const nightTab = await reopenFromHostQR(holdout)
+    await nightTab.getByRole('heading', { name: 'You were banished', exact: true }).waitFor()
+    assert.equal(await button(holdout, 'Lock In').count(), 0)
+
+    // The normal eliminated spectator has no vote; the banished Holdout does.
+    await Promise.all(seats.filter(seat => seat !== holdout).map(seat =>
+      pick(seat, seat.role === 'werewolf' ? nightVictim.name : skip)))
+    await phase('discussion')
+    await command('vote')
+    await phase('ballot')
+    await ballotHeading(holdout).waitFor()
+    await ballotHeading(witness).waitFor()
+    await reopenFromHostQR(nightVictim)
+    await nightVictim.tab.getByRole('heading', { name: 'You were eliminated overnight', exact: true }).waitFor()
+    assert.equal(await button(nightVictim, 'Lock In').count(), 0)
+    assert.equal(await target(holdout, nightVictim.name).count(), 0)
+    await capture(holdout.tab, '15-holdout-ballot')
+    await pick(holdout, otherCandidate.name)
+    await holdout.tab.getByText(/Choice locked in/).waitFor()
+    await reopenFromHostQR(holdout)
+    await holdout.tab.getByText(/Choice locked in/).waitFor()
+    assert.equal(await button(holdout, 'Lock In').count(), 0)
+
+    // The one Holdout ballot changes a single vote into a tie, then cannot vote in the runoff.
+    const active = seats.filter(seat => seat !== holdout && seat !== nightVictim)
+    await Promise.all(active.map(seat => pick(seat, seat === witness ? wolf.name : skip)))
+    const runoff = await phase('runoff')
+    assert.deepEqual(runoff.room.votes.map(vote => vote.count), [1, 1])
+    await reopenFromHostQR(holdout)
+    await banishedHeading().waitFor()
+    assert.equal(await button(holdout, 'Lock In').count(), 0)
+    await Promise.all(active.map(seat => pick(seat, skip)))
+    assert.equal((await phase('result')).room.banished, undefined)
+
+    // Spending the ability on a tied vote is final: no vote on the next regular ballot.
+    await command('continue')
+    await phase('firstChoice')
+    await Promise.all(active.map(seat => pick(seat, skip)))
+    await phase('discussion')
+    await command('vote')
+    await phase('ballot')
+    await ballotHeading(witness).waitFor()
+    await reopenFromHostQR(holdout)
+    await banishedHeading().waitFor()
+    assert.equal(await ballotHeading(holdout).count(), 0)
+    await Promise.all(active.map(seat => pick(seat, skip)))
+    assert.equal((await phase('result')).room.banished, undefined)
+    console.log('12-seat Holdout: regular ballot, credited tie, reconnect, runoff exclusion and spent ability passed.')
+  }
+
+  const count = { quick: 4, five: 5, standard: 6, pack: 8, holdout: 12 }[process.argv[3]]
   assert.ok(count, "Unknown browser playtest mode")
   const seats = await joinSeats(count)
   await capture(seats[0].tab, '02-lobby')
   await reveal(seats)
-  const wolves = seats.filter(seat => seat.role === 'werewolf')
-  const [wolf, packmate] = wolves
-  const protector = seats.find(seat => seat.role === 'protector')
-  const ordinary = seats.filter(seat => seat.role === 'loyalist')
-  if (count === 5) {
-    assert.equal(wolves.length, 1)
-    assert.ok(protector)
-    assert.equal(ordinary.length, 3)
-    await protector.tab.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
-    for (const loyalist of ordinary) {
-      await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
-      assert.equal(await loyalist.tab.getByRole('heading', { name: 'Protect a player', exact: true }).count(), 0)
-    }
-  }
-  const [observer, firstTarget, secondTarget] = ordinary
-  await wolf.tab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
-  await observer.tab.getByRole('heading', { name: 'Who should speak first?' }).waitFor()
-  assert.ok((await button(wolf, 'Lock In').boundingBox()).height >= 44)
-  assert.ok(await button(wolf, 'Lock In').isDisabled())
-  assert.equal(await observer.tab.getByText('Live pack picks').count(), 0)
-  await button(observer, 'Look Closer').click()
-  await button(observer, 'Extra clue queued for dawn').waitFor()
-  assert.equal(await ordinary[1].tab.getByText('Extra clue queued for dawn').count(), 0)
-
-  await target(wolf, firstTarget.name).click()
-  if (packmate) {
-    await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).waitFor()
-    await target(wolf, secondTarget.name).click()
-    await packmate.tab.getByText(secondTarget.name + ': 1', { exact: true }).waitFor()
-    await button(packmate, 'Look Closer').click()
-    await button(packmate, 'Extra clue queued for dawn').waitFor()
-    assert.equal(await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).count(), 0)
-  }
-  await capture(wolf.tab, '09-night-pack-picks')
-  const selected = packmate ? secondTarget.name : firstTarget.name
-  await wolf.tab.goto('about:blank')
-  const wolfID = (await snap()).room.seats.find(seat => seat.name === wolf.name).id
-  await until(async () => (await snap())?.disconnectedSeats.includes(wolfID))
-  await command('pause')
-  await until(async () => (await snap())?.room.paused)
-  await wolf.tab.goto(root + '/?room=' + code)
-  await wolf.tab.getByText('Game paused', { exact: true }).waitFor()
-  await until(async () => !(await snap())?.disconnectedSeats.includes(wolfID))
-  await command('resume')
-  await target(wolf, selected).and(wolf.tab.locator('[aria-pressed="true"]')).waitFor()
-  const attack = count === 4 ? skip : selected
-  await pick(wolf, attack)
-  await wolf.tab.getByText(/Choice locked in/).waitFor()
-  await capture(wolf.tab, '10-night-locked')
-  await wolf.tab.reload()
-  await wolf.tab.getByText(/Choice locked in/).waitFor()
-
-  // Rescanning can open a new tab: reuse browser storage, not the old page's session state.
-  const lockedRevision = (await snap()).room.revision
-  const lockedTab = await reopenFromHostQR(wolf)
-  await lockedTab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
-  await lockedTab.getByText(/Choice locked in/).waitFor()
-  assert.equal(await button(wolf, 'Lock In').count(), 0)
-  const lockedRoom = (await snap()).room
-  assert.equal(lockedRoom.revision, lockedRevision)
-  assert.deepEqual(lockedRoom.seats.filter(seat => seat.name === wolf.name).map(seat => seat.id), [wolfID])
-  assert.equal(lockedRoom.seats.length, count)
-
-  const recovered = await page()
-  await recovered.getByRole('button', { name: 'Rejoin existing seat' }).click()
-  await recovered.getByRole('button', { name: wolf.name, exact: true }).click()
-  await recovered.getByText(/Waiting for the host to approve/).waitFor()
-  await command('deny')
-  await recovered.getByText(/host declined/).waitFor()
-  await recovered.getByRole('button', { name: wolf.name, exact: true }).click()
-  await recovered.getByText(/Waiting for the host to approve/).waitFor()
-  await command('approve')
-  await recovered.getByText(/Choice locked in/).waitFor()
-  await wolf.tab.getByRole('button', { name: 'Back to join' }).waitFor()
-  await wolf.tab.context().close()
-  wolf.tab = recovered
-
-  if (packmate) {
-    await target(packmate, secondTarget.name).click()
-    await wolf.tab.getByText(secondTarget.name + ': 2', { exact: true }).waitFor()
-    await target(packmate, firstTarget.name).click()
-    await packmate.tab.getByText(firstTarget.name + ': 1 · ' + secondTarget.name + ': 1', { exact: false })
-      .or(packmate.tab.getByText(secondTarget.name + ': 1 · ' + firstTarget.name + ': 1', { exact: false })).waitFor()
-    await lock(packmate)
-  }
-  if (protector) await pick(protector, packmate ? skip : firstTarget.name)
-  await Promise.all(ordinary.map(seat => pick(seat, wolf.name)))
-  const invite = await phase('announcement')
-  assert.equal(invite.room.speaker, wolfID)
-  assert.match(invite.cue, /would you like to open.*pass/)
-  assert.deepEqual(invite.room.suspicion, [])
-  for (const field of ['pendingPick', 'packCounts', 'dawnClues', 'bonusQueued', 'nominations']) {
-    assert.equal(invite.room[field], undefined)
-  }
-  const victim = invite.room.seats.find(seat => seat.id === invite.room.victim)?.name
-  if (count === 5) {
-    assert.notEqual(attack, skip, 'The wolf must attack the shielded player')
-    assert.equal(attack, firstTarget.name)
-    assert.equal(invite.room.seats.filter(seat => seat.alive).length, 5, 'The shield must prevent elimination')
-  }
-  if (packmate) assert.ok([firstTarget.name, secondTarget.name].includes(victim))
-  else assert.equal(victim, undefined)
-  if (victim) {
-    const eliminated = seats.find(seat => seat.name === victim)
-    await eliminated.tab.getByRole('heading', { name: 'You were eliminated overnight' }).waitFor()
-    assert.equal(await eliminated.tab.locator('.dawn-clue').count(), 0)
-    await capture(eliminated.tab, '14-overnight-elimination')
-  }
-  const alive = seats.filter(seat => seat.name !== victim)
-  const loyalists = alive.filter(seat => seat.role !== 'werewolf')
-  await wolf.tab.getByRole('heading', { name: 'Would you like to open?' }).waitFor()
-  const wolfCard = wolf.tab.locator('.dawn-clue').first()
-  await wolfCard.getByRole('heading', { name: 'Observation', exact: true }).waitFor()
-  const wolfFact = await wolfCard.locator('.observation-detail').innerText()
-  assert.equal(await wolf.tab.locator('.dawn-clue').count(), 1)
-  if (packmate) await packmate.tab.locator('.dawn-clue').nth(1).waitFor()
-  await observer.tab.locator('.dawn-clue').nth(1).waitFor()
-  assert.equal(await observer.tab.locator('.dawn-clue').count(), 2)
-  await capture(observer.tab, '11-dawn-private-clues')
-  await capture(wolf.tab, '12-dawn-invitation')
-  const dawnEvents = await Promise.all(alive.map(async seat => {
-    const card = seat.tab.locator('.dawn-clue').first()
-    await card.waitFor()
-    return { event: await card.locator('.observation-event').innerText(), fact: await card.locator('.observation-detail').innerText() }
-  }))
-  assert.equal(new Set(dawnEvents.map(clue => clue.event)).size, 1)
-  assert.equal(new Set(dawnEvents.map(clue => clue.fact)).size, 2)
-  assert.equal(await loyalists.find(seat => seat !== observer).tab.locator('.dawn-clue').count(), 1)
-  await button(wolf, 'Pass').click()
-  const discussion = await phase('discussion')
-  assert.equal(discussion.room.speaker, undefined)
-  assert.match(discussion.cue, /The floor is open/)
-  const dawnTab = await reopenFromHostQR(wolf)
-  await dawnTab.getByRole('heading', { name: 'The floor is open' }).waitFor()
-  assert.equal(await dawnTab.getByText(/Choice locked in/).count(), 0)
-  await dawnTab.locator('.dawn-clue .observation-detail').waitFor()
-  assert.equal(await dawnTab.locator('.dawn-clue .observation-detail').innerText(), wolfFact)
-  await command('vote')
-  await phase('ballot')
-  const tiePeer = loyalists[0]
-  await Promise.all(alive.map(seat => pick(seat, seat === wolf ? tiePeer.name : seat === tiePeer ? wolf.name : skip)))
-  await phase('runoff')
-  await Promise.all(alive.map(seat => pick(seat, skip)))
-  const noBanishment = await phase('result')
-  assert.equal(noBanishment.room.banished, undefined)
-  await command('continue')
-  await phase('firstChoice')
-  await observer.tab.getByRole('heading', { name: 'Who should speak first?' }).waitFor()
-  assert.equal(await button(observer, 'Look Closer').count(), 0)
-  if (count === 5) {
-    const resumedProtector = await reopenFromHostQR(protector)
-    await resumedProtector.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
-    assert.equal(await target(protector, firstTarget.name).count(), 0, 'Prior shield target is not eligible on consecutive nights')
-    for (const loyalist of ordinary) {
-      await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
-      assert.equal(await loyalist.tab.getByRole('heading', { name: 'Protect a player', exact: true }).count(), 0)
-    }
-    await Promise.all(alive.map(seat => pick(seat, seat === wolf || seat === protector ? secondTarget.name : skip)))
-    const protectedAgain = await phase('discussion')
-    assert.equal(protectedAgain.room.victim, undefined)
-    assert.equal(protectedAgain.room.seats.filter(seat => seat.alive).length, 5, 'A different shield must prevent elimination on night two')
+  if (count === 12) {
+    await verifyHoldout(seats)
   } else {
-    await Promise.all(alive.map(seat => pick(seat, skip)))
-    await phase('discussion')
-  }
-  const nextClue = observer.tab.locator('.dawn-clue').first()
-  await nextClue.waitFor()
-  assert.notEqual(await nextClue.locator('.observation-event').innerText(), dawnEvents[0].event)
-  await command('vote')
-  await phase('ballot')
-  await Promise.all(alive.map(seat => pick(seat, seat === wolf ? skip : wolf.name)))
-  let result = await phase('result')
-  await wolf.tab.getByRole('heading', { name: 'You were banished' }).waitFor()
-  await capture(wolf.tab, '13-banishment-notice')
-  if (packmate) {
-    assert.equal(result.room.winner, undefined)
-    await command('continue')
-    await phase('firstChoice')
-    const remaining = alive.filter(seat => seat !== wolf)
-    await Promise.all(remaining.map(seat => pick(seat, skip)))
-    await phase('discussion')
-    assert.equal(await wolf.tab.getByRole('heading', { name: 'You were banished' }).count(), 1)
+    const wolves = seats.filter(seat => seat.role === 'werewolf')
+    const [wolf, packmate] = wolves
+    const protector = seats.find(seat => seat.role === 'protector')
+    const ordinary = seats.filter(seat => seat.role === 'loyalist')
+    if (count === 5) {
+      assert.equal(wolves.length, 1)
+      assert.ok(protector)
+      assert.equal(ordinary.length, 3)
+      await protector.tab.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
+      for (const loyalist of ordinary) {
+        await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
+        assert.equal(await loyalist.tab.getByRole('heading', { name: 'Protect a player', exact: true }).count(), 0)
+      }
+    }
+    const [observer, firstTarget, secondTarget] = ordinary
+    await wolf.tab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
+    await observer.tab.getByRole('heading', { name: 'Who should speak first?' }).waitFor()
+    assert.ok((await button(wolf, 'Lock In').boundingBox()).height >= 44)
+    assert.ok(await button(wolf, 'Lock In').isDisabled())
+    assert.equal(await observer.tab.getByText('Live pack picks').count(), 0)
+    await button(observer, 'Look Closer').click()
+    await button(observer, 'Extra clue queued for dawn').waitFor()
+    assert.equal(await ordinary[1].tab.getByText('Extra clue queued for dawn').count(), 0)
+
+    await target(wolf, firstTarget.name).click()
+    if (packmate) {
+      await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).waitFor()
+      await target(wolf, secondTarget.name).click()
+      await packmate.tab.getByText(secondTarget.name + ': 1', { exact: true }).waitFor()
+      await button(packmate, 'Look Closer').click()
+      await button(packmate, 'Extra clue queued for dawn').waitFor()
+      assert.equal(await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).count(), 0)
+    }
+    await capture(wolf.tab, '09-night-pack-picks')
+    const selected = packmate ? secondTarget.name : firstTarget.name
+    await wolf.tab.goto('about:blank')
+    const wolfID = (await snap()).room.seats.find(seat => seat.name === wolf.name).id
+    await until(async () => (await snap())?.disconnectedSeats.includes(wolfID))
+    await command('pause')
+    await until(async () => (await snap())?.room.paused)
+    await wolf.tab.goto(root + '/?room=' + code)
+    await wolf.tab.getByText('Game paused', { exact: true }).waitFor()
+    await until(async () => !(await snap())?.disconnectedSeats.includes(wolfID))
+    await command('resume')
+    await target(wolf, selected).and(wolf.tab.locator('[aria-pressed="true"]')).waitFor()
+    const attack = count === 4 ? skip : selected
+    await pick(wolf, attack)
+    await wolf.tab.getByText(/Choice locked in/).waitFor()
+    await capture(wolf.tab, '10-night-locked')
+    await wolf.tab.reload()
+    await wolf.tab.getByText(/Choice locked in/).waitFor()
+
+    // Rescanning can open a new tab: reuse browser storage, not the old page's session state.
+    const lockedRevision = (await snap()).room.revision
+    const lockedTab = await reopenFromHostQR(wolf)
+    await lockedTab.getByRole('heading', { name: 'Choose an attack target' }).waitFor()
+    await lockedTab.getByText(/Choice locked in/).waitFor()
+    assert.equal(await button(wolf, 'Lock In').count(), 0)
+    const lockedRoom = (await snap()).room
+    assert.equal(lockedRoom.revision, lockedRevision)
+    assert.deepEqual(lockedRoom.seats.filter(seat => seat.name === wolf.name).map(seat => seat.id), [wolfID])
+    assert.equal(lockedRoom.seats.length, count)
+
+    const recovered = await page()
+    await recovered.getByRole('button', { name: 'Rejoin existing seat' }).click()
+    await recovered.getByRole('button', { name: wolf.name, exact: true }).click()
+    await recovered.getByText(/Waiting for the host to approve/).waitFor()
+    await command('deny')
+    await recovered.getByText(/host declined/).waitFor()
+    await recovered.getByRole('button', { name: wolf.name, exact: true }).click()
+    await recovered.getByText(/Waiting for the host to approve/).waitFor()
+    await command('approve')
+    await recovered.getByText(/Choice locked in/).waitFor()
+    await wolf.tab.getByRole('button', { name: 'Back to join' }).waitFor()
+    await wolf.tab.context().close()
+    wolf.tab = recovered
+
+    if (packmate) {
+      await target(packmate, secondTarget.name).click()
+      await wolf.tab.getByText(secondTarget.name + ': 2', { exact: true }).waitFor()
+      await target(packmate, firstTarget.name).click()
+      await packmate.tab.getByText(firstTarget.name + ': 1 · ' + secondTarget.name + ': 1', { exact: false })
+        .or(packmate.tab.getByText(secondTarget.name + ': 1 · ' + firstTarget.name + ': 1', { exact: false })).waitFor()
+      await lock(packmate)
+    }
+    if (protector) await pick(protector, packmate ? skip : firstTarget.name)
+    await Promise.all(ordinary.map(seat => pick(seat, wolf.name)))
+    const invite = await phase('announcement')
+    assert.equal(invite.room.speaker, wolfID)
+    assert.match(invite.cue, /would you like to open.*pass/)
+    assert.deepEqual(invite.room.suspicion, [])
+    for (const field of ['pendingPick', 'packCounts', 'dawnClues', 'bonusQueued', 'nominations']) {
+      assert.equal(invite.room[field], undefined)
+    }
+    const victim = invite.room.seats.find(seat => seat.id === invite.room.victim)?.name
+    if (count === 5) {
+      assert.notEqual(attack, skip, 'The wolf must attack the shielded player')
+      assert.equal(attack, firstTarget.name)
+      assert.equal(invite.room.seats.filter(seat => seat.alive).length, 5, 'The shield must prevent elimination')
+    }
+    if (packmate) assert.ok([firstTarget.name, secondTarget.name].includes(victim))
+    else assert.equal(victim, undefined)
+    if (victim) {
+      const eliminated = seats.find(seat => seat.name === victim)
+      await eliminated.tab.getByRole('heading', { name: 'You were eliminated overnight' }).waitFor()
+      assert.equal(await eliminated.tab.locator('.dawn-clue').count(), 0)
+      await capture(eliminated.tab, '14-overnight-elimination')
+    }
+    const alive = seats.filter(seat => seat.name !== victim)
+    const loyalists = alive.filter(seat => seat.role !== 'werewolf')
+    await wolf.tab.getByRole('heading', { name: 'Would you like to open?' }).waitFor()
+    const wolfCard = wolf.tab.locator('.dawn-clue').first()
+    await wolfCard.getByRole('heading', { name: 'Observation', exact: true }).waitFor()
+    const wolfFact = await wolfCard.locator('.observation-detail').innerText()
+    assert.equal(await wolf.tab.locator('.dawn-clue').count(), 1)
+    if (packmate) await packmate.tab.locator('.dawn-clue').nth(1).waitFor()
+    await observer.tab.locator('.dawn-clue').nth(1).waitFor()
+    assert.equal(await observer.tab.locator('.dawn-clue').count(), 2)
+    await capture(observer.tab, '11-dawn-private-clues')
+    await capture(wolf.tab, '12-dawn-invitation')
+    const dawnEvents = await Promise.all(alive.map(async seat => {
+      const card = seat.tab.locator('.dawn-clue').first()
+      await card.waitFor()
+      return { event: await card.locator('.observation-event').innerText(), fact: await card.locator('.observation-detail').innerText() }
+    }))
+    assert.equal(new Set(dawnEvents.map(clue => clue.event)).size, 1)
+    assert.equal(new Set(dawnEvents.map(clue => clue.fact)).size, 2)
+    assert.equal(await loyalists.find(seat => seat !== observer).tab.locator('.dawn-clue').count(), 1)
+    await button(wolf, 'Pass').click()
+    const discussion = await phase('discussion')
+    assert.equal(discussion.room.speaker, undefined)
+    assert.match(discussion.cue, /The floor is open/)
+    const dawnTab = await reopenFromHostQR(wolf)
+    await dawnTab.getByRole('heading', { name: 'The floor is open' }).waitFor()
+    assert.equal(await dawnTab.getByText(/Choice locked in/).count(), 0)
+    await dawnTab.locator('.dawn-clue .observation-detail').waitFor()
+    assert.equal(await dawnTab.locator('.dawn-clue .observation-detail').innerText(), wolfFact)
     await command('vote')
     await phase('ballot')
-    await Promise.all(remaining.map(seat => pick(seat, seat === packmate ? skip : packmate.name)))
-    result = await phase('result')
+    const tiePeer = loyalists[0]
+    await Promise.all(alive.map(seat => pick(seat, seat === wolf ? tiePeer.name : seat === tiePeer ? wolf.name : skip)))
+    await phase('runoff')
+    await Promise.all(alive.map(seat => pick(seat, skip)))
+    const noBanishment = await phase('result')
+    assert.equal(noBanishment.room.banished, undefined)
+    await command('continue')
+    await phase('firstChoice')
+    await observer.tab.getByRole('heading', { name: 'Who should speak first?' }).waitFor()
+    assert.equal(await button(observer, 'Look Closer').count(), 0)
+    if (count === 5) {
+      const resumedProtector = await reopenFromHostQR(protector)
+      await resumedProtector.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
+      assert.equal(await target(protector, firstTarget.name).count(), 0, 'Prior shield target is not eligible on consecutive nights')
+      for (const loyalist of ordinary) {
+        await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
+        assert.equal(await loyalist.tab.getByRole('heading', { name: 'Protect a player', exact: true }).count(), 0)
+      }
+      await Promise.all(alive.map(seat => pick(seat, seat === wolf || seat === protector ? secondTarget.name : skip)))
+      const protectedAgain = await phase('discussion')
+      assert.equal(protectedAgain.room.victim, undefined)
+      assert.equal(protectedAgain.room.seats.filter(seat => seat.alive).length, 5, 'A different shield must prevent elimination on night two')
+    } else {
+      await Promise.all(alive.map(seat => pick(seat, skip)))
+      await phase('discussion')
+    }
+    const nextClue = observer.tab.locator('.dawn-clue').first()
+    await nextClue.waitFor()
+    assert.notEqual(await nextClue.locator('.observation-event').innerText(), dawnEvents[0].event)
+    await command('vote')
+    await phase('ballot')
+    await Promise.all(alive.map(seat => pick(seat, seat === wolf ? skip : wolf.name)))
+    let result = await phase('result')
+    await wolf.tab.getByRole('heading', { name: 'You were banished' }).waitFor()
+    await capture(wolf.tab, '13-banishment-notice')
+    if (packmate) {
+      assert.equal(result.room.winner, undefined)
+      await command('continue')
+      await phase('firstChoice')
+      const remaining = alive.filter(seat => seat !== wolf)
+      await Promise.all(remaining.map(seat => pick(seat, skip)))
+      await phase('discussion')
+      assert.equal(await wolf.tab.getByRole('heading', { name: 'You were banished' }).count(), 1)
+      await command('vote')
+      await phase('ballot')
+      await Promise.all(remaining.map(seat => pick(seat, seat === packmate ? skip : packmate.name)))
+      result = await phase('result')
+    }
+    assert.equal(result.room.winner, 'loyalists')
+    await command('continue')
+    const finished = await phase('finished')
+    await command('start')
+    const rematch = await phase('reveal')
+    const rematchRoles = await Promise.all(seats.map(seat =>
+      seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()))
+    assert.ok(rematch.room.revision > finished.room.revision)
+    assert.equal(rematch.room.readyCount, 0)
+    assert.equal(rematch.room.winner, undefined)
+    assert.equal(rematch.room.seats.length, count)
+    assert.deepEqual(rematch.room.seats.map(({ id, name }) => [id, name]),
+      finished.room.seats.map(({ id, name }) => [id, name]))
+    assert.equal(rematch.room.seats.filter(seat => seat.alive).length, count)
+    assert.equal(new Set(rematch.room.seats.map(seat => seat.character?.id)).size, count)
+    assert.ok(rematch.room.seats.every(seat => seat.character?.id !== undefined))
+    if (count === 5) {
+      assert.deepEqual(rematchRoles.sort(), [
+        'Your role is Loyalist',
+        'Your role is Loyalist',
+        'Your role is Loyalist',
+        'Your role is Protector',
+        'Your role is Werewolf',
+      ])
+    }
+    console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch passed.`)
   }
-  assert.equal(result.room.winner, 'loyalists')
-  await command('continue')
-  const finished = await phase('finished')
-  await command('start')
-  const rematch = await phase('reveal')
-  const rematchRoles = await Promise.all(seats.map(seat =>
-    seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()))
-  assert.ok(rematch.room.revision > finished.room.revision)
-  assert.equal(rematch.room.readyCount, 0)
-  assert.equal(rematch.room.winner, undefined)
-  assert.equal(rematch.room.seats.length, count)
-  assert.deepEqual(rematch.room.seats.map(({ id, name }) => [id, name]),
-    finished.room.seats.map(({ id, name }) => [id, name]))
-  assert.equal(rematch.room.seats.filter(seat => seat.alive).length, count)
-  assert.equal(new Set(rematch.room.seats.map(seat => seat.character?.id)).size, count)
-  assert.ok(rematch.room.seats.every(seat => seat.character?.id !== undefined))
-  if (count === 5) {
-    assert.deepEqual(rematchRoles.sort(), [
-      'Your role is Loyalist',
-      'Your role is Loyalist',
-      'Your role is Loyalist',
-      'Your role is Protector',
-      'Your role is Werewolf',
-    ])
-  }
-  console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch passed.`)
 } finally {
   await browser.close()
 }
