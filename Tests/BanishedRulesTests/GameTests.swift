@@ -64,10 +64,12 @@ final class GameTests: XCTestCase {
         XCTAssertFalse(publicJSON.contains("roles"))
         let views = try tokens.map(game.playerView)
         let clues = views.compactMap(\.clue)
-        XCTAssertEqual(clues.count, 15)
-        XCTAssertEqual(Set(clues.map(\.observation)).count, clues.count)
-        for (before, after) in zip(initial, views) {
-            XCTAssertEqual(after.clue != nil, before.role?.isWerewolf == false)
+        XCTAssertEqual(clues.count, 20)
+        XCTAssertEqual(Set(clues.map(\.observation)).count, 2)
+        XCTAssertEqual(Set(clues.map(\.event)).count, 1)
+        XCTAssertNotNil(views.first { $0.id == decoy.id }?.clue)
+        for after in views {
+            XCTAssertNotNil(after.clue)
             XCTAssertFalse(after.canAct)
             XCTAssertTrue(after.targets.isEmpty)
         }
@@ -80,6 +82,41 @@ final class GameTests: XCTestCase {
         XCTAssertThrowsError(try game.continueOpening(revision: opening, now: now))
         XCTAssertEqual(game.phase, .firstChoice)
         XCTAssertTrue(try tokens.map(game.playerView).allSatisfy { $0.clue == nil })
+    }
+
+    func testOpeningObservationsNarrowDealtSuspectsWithoutNamingARole() throws {
+        for count in [4, 5, 6, 20] {
+            var game = Game(chooseIndex: { $0 - 1 }, timedActions: false)
+            let tokens = try (1...count).map { try game.join("Seat \($0)") }
+            try game.start(now: now)
+            let privateRoles = try tokens.map(game.playerView)
+            for token in tokens { try game.acknowledge(token, revision: game.revision, now: now) }
+            for _ in tokens { try game.continueOpening(revision: game.revision, now: now) }
+            let views = try tokens.map(game.playerView)
+            let cards = try views.map { try XCTUnwrap($0.clue) }
+            let groups = Set(cards.map { Set($0.candidates) })
+            XCTAssertEqual(groups.count, 2)
+            let overlap = groups.reduce(Set(cards[0].candidates)) { $0.intersection($1) }
+            XCTAssertEqual(overlap.count, 2)
+            let wolfCharacters = Set(privateRoles.filter { $0.role?.isWerewolf == true }.compactMap { wolf in
+                wolf.room.seats.first { $0.id == wolf.id }?.character?.id
+            })
+            XCTAssertFalse(overlap.isDisjoint(with: wolfCharacters))
+            let dealtCharacters = Set(game.publicView.seats.compactMap { $0.character?.id })
+            for card in cards {
+                XCTAssertEqual(card.illustrations.count, 1)
+                XCTAssertGreaterThan(card.candidates.count, overlap.count)
+                XCTAssertTrue(Set(card.candidates).isSubset(of: dealtCharacters))
+                XCTAssertFalse(card.observation.lowercased().contains("werewolf"))
+                for id in card.candidates {
+                    let name = try XCTUnwrap(VillageCharacter.deck.first { $0.id == id }?.name)
+                    XCTAssertTrue(card.observation.contains(name))
+                }
+            }
+            let replacement = try game.replaceCredential(for: views[0].id)
+            XCTAssertThrowsError(try game.playerView(tokens[0]))
+            XCTAssertEqual(try game.playerView(replacement).clue, cards[0])
+        }
     }
 
     private func expire(_ game: inout Game) throws {
@@ -180,7 +217,7 @@ final class GameTests: XCTestCase {
         let victim = try XCTUnwrap(loyalists.first { try game.playerView($0).id == targets[1] })
         XCTAssertEqual(try game.playerView(victim).elimination, .nightAttack)
         XCTAssertTrue(try game.playerView(victim).dawnClues.isEmpty)
-        XCTAssertTrue(try game.playerView(wolves[0]).dawnClues.isEmpty)
+        XCTAssertEqual(try game.playerView(wolves[0]).dawnClues.count, 1)
         let json = String(decoding: try JSONEncoder().encode(game.publicView), as: UTF8.self)
         for privateField in ["pendingPick", "packCounts", "dawnClues", "bonus", "nominations", "observation"] {
             XCTAssertFalse(json.contains(privateField))
@@ -209,7 +246,7 @@ final class GameTests: XCTestCase {
         let protectedID = try game.playerView(ordinary[0]).id
         try game.lookCloser(ordinary[0], revision: game.revision)
         XCTAssertThrowsError(try game.lookCloser(ordinary[0], revision: game.revision))
-        XCTAssertThrowsError(try game.lookCloser(wolf, revision: game.revision))
+        try game.lookCloser(wolf, revision: game.revision)
         XCTAssertFalse(try game.playerView(ordinary[1]).bonusQueued)
         try lockNight(&game, wolf, protectedID)
         try lockNight(&game, protector, protectedID)
@@ -223,14 +260,14 @@ final class GameTests: XCTestCase {
         XCTAssertThrowsError(try game.passInvitation(wolf, revision: dawn, now: now))
         XCTAssertEqual(game.phase, .discussion)
         XCTAssertNil(game.publicView.speaker)
-        let firstClues = try seats.filter { $0 != wolf }.map { try game.playerView($0).dawnClues }
+        let firstClues = try seats.map { try game.playerView($0).dawnClues }
         let event = try XCTUnwrap(firstClues.first?.first?.event)
-        XCTAssertEqual(Set(firstClues.compactMap { $0.first?.observation }).count, 5)
+        XCTAssertEqual(Set(firstClues.compactMap { $0.first?.observation }).count, 2)
         XCTAssertTrue(firstClues.joined().allSatisfy { $0.event == event && !$0.illustrations.isEmpty })
         let bonusClues = try game.playerView(ordinary[0]).dawnClues
         XCTAssertEqual(bonusClues.count, 2)
         XCTAssertFalse(bonusClues[0].observation.contains(bonusClues[1].observation))
-        XCTAssertTrue(try game.playerView(wolf).dawnClues.isEmpty)
+        XCTAssertEqual(try game.playerView(wolf).dawnClues.count, 2)
 
         try game.endDiscussion(now: now)
         for seat in seats {
