@@ -25,11 +25,12 @@ function Portrait({ character, label }) {
 
 function DawnClues({ clues }) {
   return clues.map((clue, index) => <article className="dawn-clue" key={clue.observation}>
-    <h2>{index ? 'A closer look' : clue.event}</h2>
+    <h2>{index ? 'A closer look' : 'Observation'}</h2>
+    {!index && <p className="observation-event">{clue.event}</p>}
     <div className="clue-art">{clue.illustrations.map(art =>
       <Illustration key={art.description} atlas={art.atlas} tile={art.tile} columns={3}
         rows={art.atlas === 'village-scenes' ? 2 : 3} wide={art.atlas === 'village-scenes'} label={art.description} />)}</div>
-    <p>{clue.observation}</p>
+    <p className="observation-detail">{clue.observation}</p>
   </article>)
 }
 
@@ -101,8 +102,6 @@ function Controller() {
   const night = room?.phase === 'firstChoice'
   const dawn = ['announcement', 'discussion'].includes(room?.phase)
   const wolf = view?.role === 'werewolf' || view?.role === 'decoy'
-  const [expandedPackRound, setExpandedPackRound] = useState(null)
-  const expandedPack = expandedPackRound === room?.revision
   const selected = night ? view.pendingPick ?? null
     : selection && room && selection.revision === room.revision ? selection.target : null
   const name = id => id === 0 ? 'No preference' : room?.seats.find(seat => seat.id === id)?.name
@@ -262,10 +261,8 @@ function Controller() {
       {room.phase === 'openingRoundtable' && <section>
         <p className="eyebrow">Private · Opening roundtable</p>
         <h1>What did you notice?</h1>
-        {view.clue ? <>
-          <Illustration atlas="roles-and-clues" tile={view.clue.image} columns={3} rows={3} label={view.clue.title} />
-          <h2>{view.clue.title}</h2><p>{view.clue.observation}</p>
-        </> : <><h2>The floor is open</h2><p>Listen to what people share. Decide what you want to say.</p></>}
+        {view.clue && <DawnClues clues={[view.clue]} />}
+        <p>Compare who was nearby and who had a clear view. Being there isn’t proof.</p>
         <p>You can volunteer, ask someone a question, or listen.</p>
       </section>}
       {dawn && <section className="dawn">
@@ -284,12 +281,11 @@ function Controller() {
           <p aria-live="polite">{view.packCounts.length > 0
             ? view.packCounts.map(pick => `${name(pick.id)}: ${pick.count}`).join(' · ')
             : 'No targets selected yet.'}</p>
-          {expandedPack && <p>These totals include provisional picks. Only locked choices count toward the attack.</p>}
+          <p>Only locked choices count toward the attack.</p>
         </aside>}
-        {night && (wolf || view.canLookCloser || view.bonusQueued) &&
+        {night && (view.canLookCloser || view.bonusQueued) &&
           <button className="look-closer" disabled={busy || !!connection || view.bonusQueued}
-            aria-expanded={wolf ? expandedPack : undefined}
-            onClick={() => wolf ? setExpandedPackRound(expandedPack ? null : room.revision) : act('look-closer')}>
+            onClick={() => act('look-closer')}>
             {view.bonusQueued ? 'Extra clue queued for dawn' : 'Look Closer'}
           </button>}
         {!view.submitted && <>

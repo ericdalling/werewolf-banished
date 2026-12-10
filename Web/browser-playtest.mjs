@@ -115,14 +115,21 @@ try {
     const observations = await Promise.all(seats.map(async seat => {
       await seat.tab.getByRole('heading', { name: 'What did you notice?' }).waitFor()
       assert.equal(await seat.tab.getByRole('button').count(), 0)
-      if (seat.role === 'werewolf') {
-        await seat.tab.getByRole('heading', { name: 'The floor is open' }).waitFor()
-        assert.equal(await seat.tab.getByRole('img').count(), 0)
-        return null
-      }
-      return seat.tab.locator('section h2').innerText()
+      const card = seat.tab.locator('.dawn-clue')
+      await card.getByRole('heading', { name: 'Observation', exact: true }).waitFor()
+      assert.equal(await card.getByRole('img').count(), 1)
+      return card.locator('.observation-detail').innerText()
     }))
-    assert.equal(new Set(observations.filter(Boolean)).size, seats.filter(seat => seat.role !== 'werewolf').length)
+    assert.equal(new Set(observations).size, 2)
+    const names = shared.room.seats.map(seat => seat.character.name)
+    const leads = [...new Set(observations)].map(text => names.filter(name => text.includes(name)))
+    assert.ok(leads.every(group => group.length >= 3))
+    const overlap = leads[0].filter(name => leads[1].includes(name))
+    assert.equal(overlap.length, 2)
+    const wolves = seats.filter(seat => seat.role === 'werewolf').map(wolf =>
+      shared.room.seats.find(seat => seat.name === wolf.name).character.name)
+    assert.ok(wolves.some(name => overlap.includes(name)))
+    assert.equal(shared.room.clue, undefined)
     await capture(loyalist.tab, '06-roundtable-clue')
     await capture(wolf.tab, '07-roundtable-wolf')
     await first.tab.getByText('Village profiles', { exact: true }).click()
@@ -175,7 +182,7 @@ try {
     await target(wolf, secondTarget.name).click()
     await packmate.tab.getByText(secondTarget.name + ': 1', { exact: true }).waitFor()
     await button(packmate, 'Look Closer').click()
-    await packmate.tab.getByText('Only locked choices count toward the attack.', { exact: false }).waitFor()
+    await button(packmate, 'Extra clue queued for dawn').waitFor()
     assert.equal(await packmate.tab.getByText(firstTarget.name + ': 1', { exact: true }).count(), 0)
   }
   await capture(wolf.tab, '09-night-pack-picks')
@@ -256,18 +263,22 @@ try {
   const alive = seats.filter(seat => seat.name !== victim)
   const loyalists = alive.filter(seat => seat.role !== 'werewolf')
   await wolf.tab.getByRole('heading', { name: 'Would you like to open?' }).waitFor()
-  assert.equal(await wolf.tab.locator('.dawn-clue').count(), 0)
+  const wolfCard = wolf.tab.locator('.dawn-clue').first()
+  await wolfCard.getByRole('heading', { name: 'Observation', exact: true }).waitFor()
+  const wolfFact = await wolfCard.locator('.observation-detail').innerText()
+  assert.equal(await wolf.tab.locator('.dawn-clue').count(), 1)
+  if (packmate) await packmate.tab.locator('.dawn-clue').nth(1).waitFor()
   await observer.tab.locator('.dawn-clue').nth(1).waitFor()
   assert.equal(await observer.tab.locator('.dawn-clue').count(), 2)
   await capture(observer.tab, '11-dawn-private-clues')
   await capture(wolf.tab, '12-dawn-invitation')
-  const dawnEvents = await Promise.all(loyalists.map(async seat => {
+  const dawnEvents = await Promise.all(alive.map(async seat => {
     const card = seat.tab.locator('.dawn-clue').first()
     await card.waitFor()
-    return { event: await card.locator('h2').innerText(), fact: await card.locator('p').innerText() }
+    return { event: await card.locator('.observation-event').innerText(), fact: await card.locator('.observation-detail').innerText() }
   }))
   assert.equal(new Set(dawnEvents.map(clue => clue.event)).size, 1)
-  assert.equal(new Set(dawnEvents.map(clue => clue.fact)).size, loyalists.length)
+  assert.equal(new Set(dawnEvents.map(clue => clue.fact)).size, 2)
   assert.equal(await loyalists.find(seat => seat !== observer).tab.locator('.dawn-clue').count(), 1)
   await button(wolf, 'Pass').click()
   const discussion = await phase('discussion')
@@ -276,7 +287,8 @@ try {
   const dawnTab = await reopenFromHostQR(wolf)
   await dawnTab.getByRole('heading', { name: 'The floor is open' }).waitFor()
   assert.equal(await dawnTab.getByText(/Choice locked in/).count(), 0)
-  assert.equal(await dawnTab.locator('.dawn-clue').count(), 0)
+  await dawnTab.locator('.dawn-clue .observation-detail').waitFor()
+  assert.equal(await dawnTab.locator('.dawn-clue .observation-detail').innerText(), wolfFact)
   await command('vote')
   await phase('ballot')
   const tiePeer = loyalists[0]
@@ -307,7 +319,7 @@ try {
   }
   const nextClue = observer.tab.locator('.dawn-clue').first()
   await nextClue.waitFor()
-  assert.notEqual(await nextClue.locator('h2').innerText(), dawnEvents[0].event)
+  assert.notEqual(await nextClue.locator('.observation-event').innerText(), dawnEvents[0].event)
   await command('vote')
   await phase('ballot')
   await Promise.all(alive.map(seat => pick(seat, seat === wolf ? skip : wolf.name)))

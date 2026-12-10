@@ -112,6 +112,7 @@ public struct Game {
     private var dawnClues: [Int: [DawnClue]] = [:]
     private var outcomes: [Int: EliminationNotice] = [:]
     private var events = DawnClue.events
+    private var openingSceneIndex = 0
 
     private var isStorybookNight: Bool { !timedActions && phase == .firstChoice }
     public var canPause: Bool {
@@ -171,8 +172,9 @@ public struct Game {
             seats[index].alive = true
             seats[index].character = characters[index]
         }
-        let observers = seats.map(\.id).filter { roles[$0]?.isWerewolf == false }
-        openingClues = Dictionary(uniqueKeysWithValues: zip(observers, OpeningClue.deck.shuffled()))
+        let openingScenes = DawnClue.openingEvents
+        openingClues = dealObservations(for: openingScenes[openingSceneIndex % openingScenes.count])
+        openingSceneIndex += 1
         introductionIndex = nil
         ready.removeAll()
         shields.removeAll()
@@ -256,7 +258,7 @@ public struct Game {
     }
 
     private func canQueueBonus(for id: Int) -> Bool {
-        isStorybookNight && pausedRemaining == nil && living.contains(id) && roles[id]?.isWerewolf == false
+        isStorybookNight && pausedRemaining == nil && living.contains(id)
             && actions[phase]?[id] == nil && !bonusUsed.contains(id)
     }
 
@@ -470,20 +472,41 @@ public struct Game {
 
         let observers = living.filter { roles[$0]?.isWerewolf == false }
         let event = events[(round - 1) % events.count]
-        let observations = event.observations.shuffled()
-        let bonuses = event.details.shuffled()
-        for (id, clue) in zip(observers, observations) {
-            dawnClues[id] = [clue]
-            if bonusQueued.contains(id),
-               let bonus = bonuses.first(where: { !clue.observation.contains($0.observation) }) {
-                dawnClues[id]?.append(bonus)
-            }
-        }
+        dawnClues = dealObservations(for: event).mapValues { [$0] }
+        for id in bonusQueued { dawnClues[id]?.append(event.detail) }
         let nominations = observers.filter { roles[$0] != .protector }
             .compactMap { locked[$0] }.filter { living.contains($0) }
         let nominees = leaders(tally(nominations))
         speaker = nominees.count == 1 ? nominees.first : nil
         transition(speaker == nil ? .discussion : .announcement, now: now)
+    }
+
+    // A wolf was present at the scene. The anonymous observations narrow the
+    // witnesses to a group, never to one character or the night's target.
+    private func dealObservations(for event: DawnClue.Event) -> [Int: DawnClue] {
+        let villagers = seats.filter(\.alive)
+        let wolves = villagers.filter { roles[$0.id]?.isWerewolf == true }
+            .compactMap(\.character).sorted { $0.id < $1.id }
+        guard !wolves.isEmpty else { return [:] }
+        let witness = wolves[chooseIndex(wolves.count)]
+        let others = observationShuffle(villagers.compactMap(\.character)
+            .filter { $0.id != witness.id }.sorted { $0.id < $1.id })
+        guard let innocentOrOtherWitness = others.first else { return [:] }
+        let shared = [witness, innocentOrOtherWitness]
+        let rotating = Array(others.dropFirst())
+        let left = shared + rotating.enumerated().filter { $0.offset % 2 == 0 }.prefix(2).map(\.element)
+        let right = shared + rotating.enumerated().filter { $0.offset % 2 == 1 }.prefix(2).map(\.element)
+        let cards = [event.observation(left, angle: 0), event.observation(right, angle: 1)]
+        let readers = observationShuffle(villagers.sorted { ($0.character?.id ?? 0) < ($1.character?.id ?? 0) })
+        return Dictionary(uniqueKeysWithValues: readers.enumerated().map { ($0.element.id, cards[$0.offset % cards.count]) })
+    }
+
+    private func observationShuffle<T>(_ values: [T]) -> [T] {
+        var result = values
+        for index in result.indices.reversed() where index > 0 {
+            result.swapAt(index, chooseIndex(index + 1))
+        }
+        return result
     }
 
     private mutating func resolveAttack(_ picks: [Int: Int]) {
@@ -560,36 +583,13 @@ public struct VillageCharacter: Codable, Equatable {
     ]
 }
 
-public struct OpeningClue: Codable, Equatable {
-    public let title: String
-    public let observation: String
-    public let image: Int
-
-    // All observations come from the same event by the mill and creek after dusk.
-    static let deck: [Self] = [
-        Self(title: "A brass key", observation: "You found a brass key by the mill gate.", image: 6),
-        Self(title: "Flour tracks", observation: "You saw floury footprints heading from the mill toward the creek.", image: 7),
-        Self(title: "An amber lantern", observation: "You saw an amber lantern flare beside the mill wheel.", image: 8),
-        Self(title: "Open gate", observation: "You noticed the mill gate was ajar before anyone came down the path.", image: 6),
-        Self(title: "Two sets of tracks", observation: "You saw a second set of floury tracks cross the first near the creek.", image: 7),
-        Self(title: "A light downstream", observation: "You watched an amber glow drift downstream in the water’s reflection.", image: 8),
-        Self(title: "A key in the dust", observation: "You saw a clean patch in the gate dust where the brass key had landed.", image: 6),
-        Self(title: "Tracks at the bend", observation: "You noticed the flour tracks turn away from the stone steps.", image: 7),
-        Self(title: "A lantern on the ledge", observation: "You saw someone set a lit lantern on the mill’s stone ledge.", image: 8),
-        Self(title: "A low latch", observation: "You heard the low latch on the mill gate rattle just after dusk.", image: 6),
-        Self(title: "Flour on the bank", observation: "You saw a white dusting on the creek bank below the path.", image: 7),
-        Self(title: "A brief shadow", observation: "You saw a shadow cross the lantern light by the wheel.", image: 8),
-        Self(title: "Scratches at the gate", observation: "You noticed fresh scratches below the lock as you passed the mill gate.", image: 6),
-        Self(title: "A trail cut short", observation: "You saw the flour marks disappear where the path met wet stones.", image: 7),
-        Self(title: "Light in the window", observation: "You saw amber light reflected in the mill’s upper window.", image: 8),
-        Self(title: "A closed gate", observation: "On your way back, you saw the mill gate had swung shut.", image: 6),
-    ]
-}
+public typealias OpeningClue = DawnClue
 
 public struct DawnClue: Codable, Equatable {
     public let event: String
     public let observation: String
     public let illustrations: [Illustration]
+    public let candidates: [Int]
 
     public struct Illustration: Codable, Equatable {
         public let atlas: String
@@ -599,65 +599,49 @@ public struct DawnClue: Codable, Equatable {
 
     fileprivate struct Event {
         let name: String
-        let facts: [Fact]
-
-        var details: [DawnClue] { facts.map { clue([$0]) } }
-
-        // Each observer gets a distinct pair of complementary facts about one event.
-        var observations: [DawnClue] {
-            facts.indices.flatMap { first in
-                facts.dropFirst(first + 1).map { clue([facts[first], $0]) }
-            }
-        }
-
-        private func clue(_ facts: [Fact]) -> DawnClue {
-            DawnClue(event: name, observation: facts.map(\.text).joined(separator: " "),
-                     illustrations: facts.map(\.art))
-        }
-    }
-
-    fileprivate struct Fact {
-        let text: String
+        let scene: String
         let art: Illustration
+        let detailText: String
 
-        init(_ text: String, _ atlas: String, _ tile: Int, _ description: String) {
-            self.text = text
-            art = Illustration(atlas: atlas, tile: tile, description: description)
+        init(_ name: String, _ scene: String, tile: Int, alt: String, detail: String) {
+            self.name = name
+            self.scene = scene
+            self.art = Illustration(atlas: "village-scenes", tile: tile, description: alt)
+            self.detailText = detail
+        }
+
+        var detail: DawnClue {
+            DawnClue(event: name, observation: detailText, illustrations: [art], candidates: [])
+        }
+
+        func observation(_ group: [VillageCharacter], angle: Int) -> DawnClue {
+            // Alphabetizing public names avoids making the hidden witness's position a tell.
+            let sorted = group.sorted { $0.name < $1.name }
+            let names = sorted.map(\.name)
+            let list = names.dropLast().joined(separator: ", ") + (names.count > 2 ? ", and " : " and ") + (names.last ?? "")
+            let perspective = angle == 0
+                ? "From the lane, you could see that only the \(list) were close enough to see it."
+                : "From the far side, you could see that only the \(list) had an unobstructed view."
+            return DawnClue(event: name, observation: "\(scene) \(perspective)",
+                            illustrations: [art], candidates: sorted.map(\.id))
         }
     }
+
+    fileprivate static let openingEvents: [Event] = [
+        Event("A signal at the old mill", "Someone flashed a lantern twice by the mill.",
+              tile: 3, alt: "An old mill beside the creek", detail: "The mill wheel was still."),
+        Event("A knock at the footbridge", "Three sharp knocks echoed off the footbridge.",
+              tile: 2, alt: "A stone footbridge", detail: "The water below the bridge was still.")
+    ]
 
     fileprivate static let events: [Event] = [
-        Event(name: "At the footbridge", facts: [
-            Fact("The footbridge was lit even after the village lamps went out.", "village-scenes", 2, "A stone footbridge lit at night"),
-            Fact("Amber light gleamed on the water below the bridge.", "roles-and-clues", 8, "A glowing amber lantern"),
-            Fact("A brass key rested on a stone along the creek path.", "roles-and-clues", 6, "A brass key by the gate"),
-            Fact("Floury prints faded as they reached the water.", "roles-and-clues", 7, "White footprints alongside a creek"),
-            Fact("Someone had left a coil of rope on the far side.", "roles-and-clues", 5, "A villager holding a coil of rope"),
-            Fact("By sunrise the mill wheel was turning again.", "village-scenes", 3, "A mill wheel by the creek at dawn")
-        ]),
-        Event(name: "After the lantern parade", facts: [
-            Fact("One strand of lights stayed lit after the parade ended.", "village-scenes", 5, "Bright lanterns over the village street"),
-            Fact("Someone had carried an amber lantern to the edge of the square.", "roles-and-clues", 8, "An amber lantern"),
-            Fact("The fountain was still running when the square emptied.", "village-scenes", 0, "A fountain in the village square"),
-            Fact("Floury footprints led past the square without stopping.", "roles-and-clues", 7, "A trail of floury footprints"),
-            Fact("A lantern was left glowing at an empty seat.", "village-scenes", 1, "An outdoor table with lanterns and chairs"),
-            Fact("A spare brass key glinted near the gate.", "roles-and-clues", 6, "A key against a gate")
-        ]),
-        Event(name: "The early market", facts: [
-            Fact("A lamp was lit beside the mill before breakfast.", "roles-and-clues", 8, "A lantern by the mill wheel"),
-            Fact("There were fresh floury tracks heading toward the stalls.", "roles-and-clues", 7, "Footprints in flour along a path"),
-            Fact("Bread was already heading toward the square.", "roles-and-clues", 4, "A smiling baker holding a lantern"),
-            Fact("A rope lay beside the low stone steps.", "roles-and-clues", 5, "A ferryman with a thick blue rope"),
-            Fact("The pavilion was set before the market opened.", "village-scenes", 4, "An empty village pavilion at sunrise"),
-            Fact("The creek was bright by the time the mill started.", "village-scenes", 3, "A creek and mill in the morning light")
-        ]),
-        Event(name: "A light at the old mill", facts: [
-            Fact("A lantern flashed twice beside the old mill wheel.", "roles-and-clues", 8, "An amber lantern at a mill"),
-            Fact("The mill gate opened briefly after the light appeared.", "roles-and-clues", 6, "A wooden mill gate beside a brass key"),
-            Fact("Floury footprints went away from the gate.", "roles-and-clues", 7, "A chain of footprints curving away"),
-            Fact("The footbridge lamps were still visible across the water.", "village-scenes", 2, "Lit houses and a bridge in the moonlight"),
-            Fact("The village table was empty even though its lanterns were lit.", "village-scenes", 1, "An empty table under warm lanterns"),
-            Fact("At sunrise the wheel cast a shadow across the creek.", "village-scenes", 3, "A water wheel in morning light")
-        ])
+        Event("A signal at the footbridge", "Someone flashed a lamp twice by the footbridge.",
+              tile: 2, alt: "A stone footbridge lit at night", detail: "Amber light also reflected off the water. You couldn't tell where that reflection came from."),
+        Event("After the lantern parade", "A bell rang once after the parade emptied the square.",
+              tile: 5, alt: "Bright lanterns over the village street", detail: "A string of parade lanterns was still lit, though it did not show who rang the bell."),
+        Event("The early market", "Someone struck the closed market gate before dawn.",
+              tile: 4, alt: "An empty village pavilion", detail: "Fresh flour was scattered by a stall, which was a normal sight on market days."),
+        Event("A light at the old mill", "A lantern flashed twice beside the old mill wheel.",
+              tile: 3, alt: "A mill wheel by the creek", detail: "The mill gate was ajar. Wind often moved it even when nobody was there.")
     ]
 }
