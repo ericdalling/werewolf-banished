@@ -67,7 +67,7 @@ try {
     }))
   }
 
-  async function reveal(seats) {
+  async function reveal(seats, isRematch = false) {
     await command('start')
     await phase('reveal')
     await Promise.all(seats.map(async seat => {
@@ -79,14 +79,14 @@ try {
     }))
     const wolf = seats.find(seat => seat.role === 'werewolf')
     const loyalist = seats.find(seat => seat.role === 'loyalist')
-    await capture(wolf.tab, '03-private-werewolf')
-    await capture(loyalist.tab, '04-private-loyalist')
+    if (!isRematch) await capture(wolf.tab, '03-private-werewolf')
+    if (!isRematch) await capture(loyalist.tab, '04-private-loyalist')
     const first = seats[0]
     await first.tab.getByRole('button', { name: 'Ready' }).click()
     await first.tab.getByText('You’re ready. Waiting for the village.').waitFor()
     assert.equal(await first.tab.getByRole('heading', { name: /Your role is/ }).count(), 0)
     const portrait = await first.tab.locator('.character h3').innerText()
-    await capture(first.tab, '05-ready-character')
+    if (!isRematch) await capture(first.tab, '05-ready-character')
     await first.tab.goto(root + '/?room=' + code)
     await first.tab.getByText('You’re ready. Waiting for the village.').waitFor()
     assert.equal(await first.tab.locator('.character h3').innerText(), portrait)
@@ -130,10 +130,10 @@ try {
       shared.room.seats.find(seat => seat.name === wolf.name).character.name)
     assert.ok(wolves.some(name => overlap.includes(name)))
     assert.equal(shared.room.clue, undefined)
-    await capture(loyalist.tab, '06-roundtable-clue')
-    await capture(wolf.tab, '07-roundtable-wolf')
+    if (!isRematch) await capture(loyalist.tab, '06-roundtable-clue')
+    if (!isRematch) await capture(wolf.tab, '07-roundtable-wolf')
     await first.tab.getByText('Village profiles', { exact: true }).click()
-    await capture(first.tab, '08-village-profiles')
+    if (!isRematch) await capture(first.tab, '08-village-profiles')
     await command('opening:' + shared.room.revision)
     await phase('firstChoice')
   }
@@ -217,7 +217,57 @@ try {
     assert.equal(await ballotHeading(holdout).count(), 0)
     await Promise.all(active.map(seat => pick(seat, skip)))
     assert.equal((await phase('result')).room.banished, undefined)
-    console.log('12-seat Holdout: regular ballot, credited tie, reconnect, runoff exclusion and spent ability passed.')
+    // End the match through normal ballots, preserving the spent state until rematch.
+    let living = active
+    for (const wolfToBanish of active.filter(seat => seat.role === 'werewolf')) {
+      await command('continue')
+      await phase('firstChoice')
+      await Promise.all(living.map(seat => pick(seat, skip)))
+      await phase('discussion')
+      await command('vote')
+      await phase('ballot')
+      await Promise.all(living.map(seat => pick(seat, seat === wolfToBanish ? skip : wolfToBanish.name)))
+      await phase('result')
+      living = living.filter(seat => seat !== wolfToBanish)
+    }
+    assert.equal((await snap()).room.winner, 'loyalists')
+    await command('continue')
+    const finished = await phase('finished')
+    await reveal(seats, true)
+    const rematch = await phase('firstChoice')
+    assert.deepEqual(rematch.room.seats.map(({ id, name }) => [id, name]),
+      finished.room.seats.map(({ id, name }) => [id, name]))
+    assert.ok(rematch.room.seats.every(seat => seat.alive))
+
+    // Roles may be redealt to different seats; find the new Holdout from the real controller.
+    const freshHoldouts = seats.filter(seat => seat.role === 'holdout')
+    assert.equal(freshHoldouts.length, 1)
+    const [freshHoldout] = freshHoldouts
+    const rematchTarget = seats.find(seat => seat.role === 'loyalist')
+    assert.ok(rematchTarget)
+    await Promise.all(seats.map(seat => pick(seat, skip)))
+    await phase('discussion')
+    await command('vote')
+    await phase('ballot')
+    await Promise.all(seats.map(seat => pick(seat, seat === freshHoldout ? skip : freshHoldout.name)))
+    const rematchBanishment = await phase('result')
+    assert.equal(rematchBanishment.room.banished,
+      rematchBanishment.room.seats.find(seat => seat.name === freshHoldout.name).id)
+    await command('continue')
+    await phase('firstChoice')
+    const rematchLiving = seats.filter(seat => seat !== freshHoldout)
+    await Promise.all(rematchLiving.map(seat => pick(seat, skip)))
+    await phase('discussion')
+    await command('vote')
+    await phase('ballot')
+    await reopenFromHostQR(freshHoldout)
+    await ballotHeading(freshHoldout).waitFor()
+    await pick(freshHoldout, rematchTarget.name)
+    await freshHoldout.tab.getByText(/Choice locked in/).waitFor()
+    await Promise.all(rematchLiving.map(seat => pick(seat, skip)))
+    const credited = await phase('result')
+    assert.equal(credited.room.banished, credited.room.seats.find(seat => seat.name === rematchTarget.name).id)
+    console.log('12-seat Holdout: one-use ballot, runoff exclusion, reconnect and fresh rematch ballot passed.')
   }
 
   const count = { quick: 4, five: 5, standard: 6, pack: 8, holdout: 12 }[process.argv[3]]
