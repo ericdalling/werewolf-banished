@@ -85,7 +85,7 @@ final class HostRoom: NSObject, ObservableObject {
         return nil
     }
 
-    func start() { perform { try game.start(now: Date()) } }
+    func start(minionMode: Bool? = nil) { perform { try game.start(now: Date(), minionMode: minionMode) } }
     func lobby() { perform { try game.returnToLobby(now: Date()); recoveryRequests.removeAll(); recoveryResults.removeAll(); lastSeen.removeAll() } }
     func excuseMissingAction(_ id: Int) {
         if canExcuse(id) { perform { try game.excuseMissingAction(for: id) } }

@@ -16,6 +16,39 @@ final class GameTests: XCTestCase {
         return (game, seats)
     }
 
+    func testOptionalFivePlayerMinionCoverAndReconnect() throws {
+        XCTAssertFalse(try Game.roles(for: 5).contains(.minion))
+        XCTAssertThrowsError(try Game.roles(for: 4, minionMode: true))
+        XCTAssertThrowsError(try Game.roles(for: 6, minionMode: true))
+        var game = Game(timedActions: false)
+        let tokens = try (1...5).map { try game.join("Player \($0)") }
+        try game.start(now: now, minionMode: true)
+        let views = try tokens.map(game.playerView)
+        let wolf = try XCTUnwrap(views.first { $0.role == .werewolf })
+        let minion = try XCTUnwrap(views.first { $0.role == .minion })
+        XCTAssertEqual(minion.knownWerewolves, [wolf.id])
+        XCTAssertTrue(minion.pack.isEmpty)
+        XCTAssertTrue(views.filter { $0.id != minion.id }.allSatisfy { $0.knownWerewolves.isEmpty })
+        XCTAssertTrue(wolf.pack.isEmpty)
+        XCTAssertNil(game.publicView.roles)
+        let replacement = try game.replaceCredential(for: minion.id)
+        XCTAssertThrowsError(try game.playerView(tokens[minion.id - 1]))
+        XCTAssertEqual(try game.playerView(replacement).knownWerewolves, [wolf.id])
+        let current = tokens.enumerated().map { $0.offset == minion.id - 1 ? replacement : $0.element }
+        for token in current { try game.acknowledge(token, revision: game.revision, now: now) }
+        while game.phase == .introductions {
+            try game.continueOpening(revision: game.revision, now: now)
+        }
+        XCTAssertEqual(game.phase, .openingRoundtable)
+        XCTAssertNotNil(try game.playerView(replacement).clue)
+        XCTAssertTrue(try game.playerView(replacement).knownWerewolves.isEmpty)
+        try game.continueOpening(revision: game.revision, now: now)
+        let night = try game.playerView(replacement)
+        XCTAssertTrue(night.packCounts.isEmpty)
+        XCTAssertTrue(night.pack.isEmpty)
+        XCTAssertTrue(night.targets.contains(wolf.id))
+    }
+
     private func finishOpening(_ game: inout Game) throws {
         while game.phase == .introductions || game.phase == .openingRoundtable {
             try game.continueOpening(revision: game.revision, now: now)
