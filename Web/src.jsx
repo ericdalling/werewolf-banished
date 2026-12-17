@@ -308,10 +308,11 @@ function Controller() {
           </div>
         </>}
       </section>}
-      {!opening && view.role === 'minion' && view.knownWerewolves?.length > 0 && !room.winner && <details>
+      {!opening && !eliminated && view.role && !room.winner && <details key={`${view.id}:${room.phase}:${room.round}`}>
         <summary>Review your secret role</summary>
-        <p>{roleHelp.minion}</p>
-        <p>Werewolves you secretly know: {view.knownWerewolves.map(name).join(', ')}</p>
+        <h2>Your role is {roleNames[view.role]}</h2>
+        <p>{roleHelp[view.role]}</p>
+        {view.role === 'minion' && view.knownWerewolves?.length > 0 && <p>Werewolves you secretly know: {view.knownWerewolves.map(name).join(', ')}</p>}
       </details>}
       {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. {night && view.role === 'protector' ? (view.choice === 0 ? 'You skipped protection tonight.' : 'Your protection choice is private.') : 'Waiting for the next step.'}</p>}
       {!dawn && !!view.dawnClues.length && <details>

@@ -474,6 +474,13 @@ try {
     if (count === 5) {
       const resumedProtector = await reopenFromHostQR(protector)
       await resumedProtector.getByRole('heading', { name: 'Protect a player', exact: true }).waitFor()
+      const reminder = resumedProtector.getByText('Review your secret role', { exact: true })
+      const privateRole = resumedProtector.getByRole('heading', { name: 'Your role is Protector', exact: true })
+      assert.equal(await privateRole.isVisible(), false)
+      await reminder.click()
+      await privateRole.waitFor()
+      await reminder.click()
+      assert.equal(await privateRole.isVisible(), false)
       assert.equal(await target(protector, firstTarget.name).count(), 0, 'Prior shield target is not eligible on consecutive nights')
       for (const loyalist of ordinary) {
         await loyalist.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
