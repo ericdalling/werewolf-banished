@@ -1,7 +1,7 @@
 import Foundation
 
 public enum Role: String, Codable {
-    case werewolf, decoy, loyalist, protector, holdout
+    case werewolf, decoy, loyalist, protector, holdout, minion
 
     public var isWerewolf: Bool { self == .werewolf || self == .decoy }
 }
@@ -63,6 +63,7 @@ public struct PlayerView: Codable {
     public let submitted: Bool
     public let choice: Int?
     public let pack: [Int]
+    public let knownWerewolves: [Int]
     public let firstPicks: [Int: Int]
     public let ready: Bool
     public let clue: OpeningClue?
@@ -78,6 +79,7 @@ public struct PlayerView: Codable {
 
 public struct Game {
     public private(set) var phase = Phase.lobby
+    private var minionMode = false
     public private(set) var revision = 0
     public private(set) var deadline: Date?
     private var seats: [Seat] = []
@@ -134,7 +136,11 @@ public struct Game {
         self.timedActions = timedActions
     }
 
-    public static func roles(for count: Int) throws -> [Role] {
+    public static func roles(for count: Int, minionMode: Bool = false) throws -> [Role] {
+        if minionMode {
+            guard count == 5 else { throw GameError.invalidCount }
+            return [.werewolf, .protector, .loyalist, .loyalist, .minion]
+        }
         if count == 4 { return [.werewolf, .loyalist, .loyalist, .loyalist] }
         guard (5...20).contains(count) else { throw GameError.invalidCount }
         var result = Array(repeating: Role.werewolf, count: count / 4)
@@ -163,9 +169,11 @@ public struct Game {
         return token
     }
 
-    public mutating func start(now: Date) throws {
+    public mutating func start(now: Date, minionMode: Bool? = nil) throws {
         guard phase == .lobby || phase == .finished else { throw GameError.unavailable }
-        let deck = try Self.roles(for: seats.count).shuffled()
+        let useMinion = minionMode ?? (phase == .finished && self.minionMode)
+        let deck = try Self.roles(for: seats.count, minionMode: useMinion).shuffled()
+        self.minionMode = useMinion
         roles = Dictionary(uniqueKeysWithValues: zip(seats.map(\.id), deck))
         let characters = VillageCharacter.deck.shuffled()
         for index in seats.indices {
@@ -378,6 +386,8 @@ public struct Game {
                           canAct: pausedRemaining == nil && (phase == .reveal ? !ready.contains(id) : choice == nil && !options.isEmpty),
                           targets: options, submitted: phase == .reveal ? ready.contains(id) : choice != nil,
                           choice: choice, pack: hideRole ? [] : pack.filter { $0 != id },
+                          knownWerewolves: !hideRole && living.contains(id) && roles[id] == .minion
+                              ? living.filter { roles[$0]?.isWerewolf == true } : [],
                           firstPicks: phase == .finalChoice ? (actions[.firstChoice] ?? [:]).filter { pack.contains($0.key) } : [:],
                           ready: ready.contains(id), clue: phase == .openingRoundtable ? openingClues[id] : nil,
                           pendingPick: isStorybookNight ? pendingPicks[id] : nil, pickVersion: pickVersions[id] ?? 0,
@@ -541,6 +551,7 @@ public struct Game {
             banished = target
             outcomes[target] = .banishment
             if roles[target] == .holdout { holdoutBanished = true }
+            // The public reveal keeps the Minion's villager cover until the full end-game reveal.
             allegiance = roles[target]?.isWerewolf == true ? .werewolves : .loyalists
             eliminate(target)
         }

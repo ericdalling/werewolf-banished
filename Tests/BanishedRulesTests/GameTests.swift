@@ -16,6 +16,77 @@ final class GameTests: XCTestCase {
         return (game, seats)
     }
 
+    func testOptionalFivePlayerMinionCoverAndReconnect() throws {
+        XCTAssertFalse(try Game.roles(for: 5).contains(.minion))
+        XCTAssertThrowsError(try Game.roles(for: 4, minionMode: true))
+        XCTAssertThrowsError(try Game.roles(for: 6, minionMode: true))
+        var game = Game(timedActions: false)
+        let tokens = try (1...5).map { try game.join("Player \($0)") }
+        try game.start(now: now, minionMode: true)
+        let views = try tokens.map(game.playerView)
+        let wolf = try XCTUnwrap(views.first { $0.role == .werewolf })
+        let minion = try XCTUnwrap(views.first { $0.role == .minion })
+        XCTAssertEqual(minion.knownWerewolves, [wolf.id])
+        XCTAssertTrue(minion.pack.isEmpty)
+        XCTAssertTrue(views.filter { $0.id != minion.id }.allSatisfy { $0.knownWerewolves.isEmpty })
+        XCTAssertTrue(wolf.pack.isEmpty)
+        XCTAssertNil(game.publicView.roles)
+        let replacement = try game.replaceCredential(for: minion.id)
+        XCTAssertThrowsError(try game.playerView(tokens[minion.id - 1]))
+        XCTAssertEqual(try game.playerView(replacement).knownWerewolves, [wolf.id])
+        let current = tokens.enumerated().map { $0.offset == minion.id - 1 ? replacement : $0.element }
+        for token in current { try game.acknowledge(token, revision: game.revision, now: now) }
+        while game.phase == .introductions {
+            try game.continueOpening(revision: game.revision, now: now)
+        }
+        XCTAssertEqual(game.phase, .openingRoundtable)
+        XCTAssertNotNil(try game.playerView(replacement).clue)
+        XCTAssertTrue(try game.playerView(replacement).knownWerewolves.isEmpty)
+        try game.continueOpening(revision: game.revision, now: now)
+        let night = try game.playerView(replacement)
+        XCTAssertTrue(night.packCounts.isEmpty)
+        XCTAssertTrue(night.pack.isEmpty)
+        XCTAssertTrue(night.targets.contains(wolf.id))
+    }
+
+    func testWolfWinDoesNotCountMinionAsWolfAndDoesNotRequireMinionToSurvive() throws {
+        for banishMinion in [false, true] {
+            var game = Game(timedActions: false)
+            let tokens = try (1...5).map { try game.join("Player \($0)") }
+            try game.start(now: now, minionMode: true)
+            let wolf = try XCTUnwrap(tokens.first { try game.playerView($0).role == .werewolf })
+            let minion = try XCTUnwrap(tokens.first { try game.playerView($0).role == .minion })
+            let protector = try XCTUnwrap(tokens.first { try game.playerView($0).role == .protector })
+            let villagers = tokens.filter { ![wolf, minion, protector].contains($0) }
+            for token in tokens { try game.acknowledge(token, revision: game.revision, now: now) }
+            try finishOpening(&game)
+            let victim = try game.playerView(villagers[0]).id
+            for token in tokens { try lockNight(&game, token, token == wolf ? victim : 0) }
+            game.tick(now: now)
+            XCTAssertEqual(game.phase, .discussion)
+            XCTAssertNil(game.publicView.winner)
+            try game.endDiscussion(now: now)
+            let banished = banishMinion ? minion : villagers[1]
+            let target = try game.playerView(banished).id
+            for token in tokens where token != villagers[0] {
+                try game.submit(token, revision: game.revision, target: token == banished ? 0 : target, now: now)
+            }
+            game.tick(now: now)
+            XCTAssertEqual(game.publicView.banished, target)
+            XCTAssertEqual(game.publicView.seats.filter(\.alive).count, 3)
+            XCTAssertNil(game.publicView.winner, "A surviving Minion does not give the pack early parity")
+            try finishNarration(&game)
+            let protectorID = try game.playerView(protector).id
+            for token in tokens where token != villagers[0] && token != banished {
+                try lockNight(&game, token, token == wolf ? protectorID : 0)
+            }
+            game.tick(now: now)
+            XCTAssertEqual(game.publicView.winner, .werewolves)
+            let minionID = try game.playerView(minion).id
+            XCTAssertEqual(game.publicView.seats.first { $0.id == minionID }?.alive, !banishMinion)
+        }
+    }
+
     private func finishOpening(_ game: inout Game) throws {
         while game.phase == .introductions || game.phase == .openingRoundtable {
             try game.continueOpening(revision: game.revision, now: now)

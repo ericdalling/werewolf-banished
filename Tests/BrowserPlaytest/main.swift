@@ -11,6 +11,7 @@ let timer = Timer.scheduledTimer(withTimeInterval: 0.2, repeats: true) { _ in
     if let action = try? String(contentsOf: command, encoding: .utf8) {
         try? FileManager.default.removeItem(at: command)
         if action == "start" { room.start() }
+        if action == "start-minion" { room.start(minionMode: true) }
         if action == "continue" { room.continueReveal() }
         if action.hasPrefix("opening:"), let revision = Int(action.dropFirst("opening:".count)) {
             room.continueOpening(revision: revision)

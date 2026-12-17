@@ -88,8 +88,11 @@ struct HostView: View {
                 storyImage("village-scenes", tile: 0, columns: 3, height: 185)
                 Text("Join with 4–20 players.").font(.headline)
                 roster
-                Button("Start game") { host.start() }
+                Button("Start game") { host.start(minionMode: false) }
                     .disabled((try? Game.roles(for: view.seats.count)) == nil)
+                if view.seats.count == 5 {
+                    Button("Start with Minion") { host.start(minionMode: true) }
+                }
             case .reveal:
                 Text("Check your phone").font(.largeTitle.bold())
                 Text("Look at your secret role privately, then tap Ready.")

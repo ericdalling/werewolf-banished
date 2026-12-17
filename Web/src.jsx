@@ -6,7 +6,7 @@ const initialCode = new URLSearchParams(location.search).get('room') || ''
 const seatKey = code => 'banished-seat:' + (code || 'manual')
 const key = seatKey(initialCode)
 const openingPhases = ['reveal', 'introductions', 'openingRoundtable']
-const roleNames = { werewolf: 'Werewolf', decoy: 'Werewolf · Decoy', protector: 'Protector', loyalist: 'Loyalist', holdout: 'Loyalist · Holdout' }
+const roleNames = { werewolf: 'Werewolf', decoy: 'Werewolf · Decoy', protector: 'Protector', loyalist: 'Loyalist', holdout: 'Loyalist · Holdout', minion: 'Minion' }
 
 function Illustration({ atlas, tile, columns, rows, label, wide = false }) {
   const style = {
@@ -42,6 +42,7 @@ function Character({ seat }) {
   </article>
 }
 const roleHelp = {
+  minion: 'You win or lose with the Werewolves. They do not know who you are. Bluff, discuss and vote to help them. You have no attack or save ability.',
   werewolf: 'Help the pack win while keeping your allegiance secret.',
   decoy: 'Help the pack win while keeping your allegiance secret. Packmates see you as a Werewolf.',
   protector: 'You can protect one player every night. You may choose yourself, but you can’t shield the same person two nights in a row.',
@@ -249,6 +250,7 @@ function Controller() {
         <h1>Your role is {roleNames[view.role]}</h1>
         {view.role === 'protector' && <p className="eyebrow">Team: Loyalists</p>}
         <p>{roleHelp[view.role]}</p>
+        {view.knownWerewolves?.length > 0 && <p>Werewolves you secretly know: {view.knownWerewolves.map(name).join(', ')}</p>}
         {view.pack.length > 0 && <p>Packmates: {view.pack.map(id => `${name(id)} (Werewolf)`).join(', ')}</p>}
         <button className="primary" disabled={busy || !!connection} onClick={() => submit(null)}>{busy ? 'Getting ready…' : 'Ready'}</button>
       </section>}
@@ -306,6 +308,11 @@ function Controller() {
           </div>
         </>}
       </section>}
+      {!opening && view.role === 'minion' && view.knownWerewolves?.length > 0 && !room.winner && <details>
+        <summary>Review your secret role</summary>
+        <p>{roleHelp.minion}</p>
+        <p>Werewolves you secretly know: {view.knownWerewolves.map(name).join(', ')}</p>
+      </details>}
       {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. {night && view.role === 'protector' ? (view.choice === 0 ? 'You skipped protection tonight.' : 'Your protection choice is private.') : 'Waiting for the next step.'}</p>}
       {!dawn && !!view.dawnClues.length && <details>
         <summary>Review your private observations</summary>
@@ -318,6 +325,7 @@ function Controller() {
       {room.winner && <section aria-label="Match winner">
         {room.phase === 'finished' && <Illustration atlas="village-scenes" tile={5} columns={3} rows={2} wide />}
         <h2>{room.winner === 'werewolves' ? 'Werewolves' : 'Loyalists'} win</h2>
+        {room.phase === 'finished' && view.role === 'minion' && <p>{room.winner === 'werewolves' ? 'You win with the Werewolves.' : 'You lose with the Werewolves.'}</p>}
         {room.phase === 'finished' && <p>The host can start a rematch with the same players.</p>}
       </section>}
       <p>To reconnect, scan the host QR code again.</p>

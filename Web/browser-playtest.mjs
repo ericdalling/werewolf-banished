@@ -67,18 +67,30 @@ try {
     }))
   }
 
-  async function reveal(seats, isRematch = false) {
-    await command('start')
+  async function reveal(seats, isRematch = false, useMinion = false) {
+    await command(useMinion ? 'start-minion' : 'start')
     await phase('reveal')
     await Promise.all(seats.map(async seat => {
       const heading = await seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()
-      seat.role = heading.includes('Werewolf') ? 'werewolf' : heading.includes('Protector') ? 'protector' : heading.includes('Holdout') ? 'holdout' : 'loyalist'
+      seat.role = heading.includes('Werewolf') ? 'werewolf' : heading.includes('Protector') ? 'protector' : heading.includes('Holdout') ? 'holdout' : heading.includes('Minion') ? 'minion' : 'loyalist'
       if (seat.role !== 'werewolf') assert.equal(await seat.tab.getByText('Packmates:').count(), 0)
       const button = await seat.tab.getByRole('button', { name: 'Ready' }).boundingBox()
       assert.ok(button.height >= 44)
     }))
     const wolf = seats.find(seat => seat.role === 'werewolf')
     const loyalist = seats.find(seat => seat.role === 'loyalist')
+    if (useMinion) {
+      const minion = seats.find(seat => seat.role === 'minion')
+      assert.ok(minion)
+      assert.equal(seats.filter(seat => seat.role === 'minion').length, 1)
+      const resumed = await reopenFromHostQR(minion)
+      await resumed.getByText('Werewolves you secretly know: ' + wolf.name, { exact: true }).waitFor()
+      for (const seat of seats.filter(seat => seat !== minion)) {
+        assert.equal(await seat.tab.getByText(/Werewolves you secretly know/).count(), 0)
+      }
+      assert.equal(await wolf.tab.getByText('Packmates:').count(), 0)
+      assert.equal((await snap()).room.roles, undefined)
+    }
     if (!isRematch) await capture(wolf.tab, '03-private-werewolf')
     if (!isRematch) await capture(loyalist.tab, '04-private-loyalist')
     const first = seats[0]
@@ -270,9 +282,41 @@ try {
     console.log('12-seat Holdout: one-use ballot, runoff exclusion, reconnect and fresh rematch ballot passed.')
   }
 
-  const count = { quick: 4, five: 5, standard: 6, pack: 8, holdout: 12 }[process.argv[3]]
+  const count = { quick: 4, five: 5, standard: 6, pack: 8, holdout: 12, minion: 5 }[process.argv[3]]
   assert.ok(count, "Unknown browser playtest mode")
   const seats = await joinSeats(count)
+  if (process.argv[3] === 'minion') {
+    await reveal(seats, false, true)
+    const minion = seats.find(seat => seat.role === 'minion')
+    const wolf = seats.find(seat => seat.role === 'werewolf')
+    await minion.tab.getByRole('heading', { name: 'Who should speak first?', exact: true }).waitFor()
+    assert.equal(await minion.tab.getByText('Live pack picks', { exact: true }).count(), 0)
+    await Promise.all(seats.map(seat => pick(seat, skip)))
+    await phase('discussion')
+    await minion.tab.locator('.dawn-clue').first().waitFor()
+    await command('vote')
+    await phase('ballot')
+    await reopenFromHostQR(minion)
+    await minion.tab.getByRole('heading', { name: 'Who should be banished?', exact: true }).waitFor()
+    const villager = seats.find(seat => seat.role === 'loyalist')
+    const wolfID = (await snap()).room.seats.find(seat => seat.name === wolf.name).id
+    const villagerID = (await snap()).room.seats.find(seat => seat.name === villager.name).id
+    await Promise.all(seats.map(seat => pick(seat, seat === minion ? villager.name : seat === wolf ? skip : wolf.name)))
+    const result = await phase('result')
+    assert.equal(result.room.winner, 'loyalists')
+    assert.equal(result.room.votes.find(vote => vote.id === villagerID)?.count, 1)
+    assert.equal(result.room.votes.find(vote => vote.id === wolfID)?.count, 3)
+    assert.equal(result.room.roles, undefined)
+    await command('continue')
+    const finished = await phase('finished')
+    assert.equal(Object.values(finished.room.roles).filter(role => role === 'minion').length, 1)
+    await minion.tab.getByText('You lose with the Werewolves.', { exact: true }).waitFor()
+    await command('start')
+    await phase('reveal')
+    const rematch = await Promise.all(seats.map(seat => seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()))
+    assert.equal(rematch.filter(heading => heading === 'Your role is Minion').length, 1)
+    console.log('Five-player Minion: private roster, QR rejoin, dawn clue, ordinary ballot, loss and rematch passed.')
+  } else {
   await capture(seats[0].tab, '02-lobby')
   await reveal(seats)
   if (count === 12) {
@@ -500,6 +544,7 @@ try {
       ])
     }
     console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch passed.`)
+  }
   }
 } finally {
   await browser.close()
