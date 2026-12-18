@@ -60,10 +60,10 @@ function actionHelp(phase, role) {
       }
       return { title: 'Who should speak first?', detail: 'This is a speaking nomination, not protection. You can invite someone to speak at dawn, or skip. They can pass.' }
     case 'ballot': return {
-      title: 'Who should be banished?', detail: 'The player with the most votes is banished and their team is revealed. A tie for first goes to a runoff.'
+      title: 'Who should be banished?', detail: 'This is the binding vote, not a speaking nomination. Your vote is private. The player with the most votes is banished and their team is revealed. A tie for first goes to a runoff.'
     }
     case 'runoff': return {
-      title: 'Runoff vote', detail: 'Vote among the tied players. If there’s another tie or everyone abstains, nobody is banished.'
+      title: 'Runoff vote', detail: 'Your runoff vote is private. Only players tied in the first vote can be banished. If there’s another tie or everyone abstains, nobody is banished.'
     }
     default: return null
   }
@@ -230,6 +230,7 @@ function Controller() {
   const opening = room && openingPhases.includes(room.phase)
   const action = view && (!eliminated || view.canAct || view.submitted) ? actionHelp(room.phase, view.role) : null
   const title = action?.title
+  const voting = room?.phase === 'ballot' || room?.phase === 'runoff'
 
   return <main>
     <header><span>Werewolf: Banished</span><span>Room {roomCode}</span></header>
@@ -291,9 +292,9 @@ function Controller() {
             {view.bonusQueued ? 'Extra clue queued for dawn' : 'Look Closer'}
           </button>}
         {!view.submitted && <>
-          <p>Choose privately, then lock in. You can change your selection until you lock it.</p>
+          <p>{voting && view.targets.includes(0) ? 'Pick a player or choose Skip / abstain to cast no vote. You can change your choice before locking it in.' : 'Choose privately, then lock in. You can change your selection until you lock it.'}</p>
           <div className="lock-panel">
-            {selected !== null && <span>Selected · {name(selected)}</span>}
+            {selected !== null && <span>Selected · {voting && selected === 0 ? 'Abstain' : name(selected)}</span>}
             <button className="primary" disabled={selected === null || !view.targets.includes(selected) || !view.canAct || busy || !!connection}
               onClick={() => submit(selected)}>Lock In</button>
           </div>
@@ -314,7 +315,7 @@ function Controller() {
         <p>{roleHelp[view.role]}</p>
         {view.role === 'minion' && view.knownWerewolves?.length > 0 && <p>Werewolves you secretly know: {view.knownWerewolves.map(name).join(', ')}</p>}
       </details>}
-      {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. {night && view.role === 'protector' ? (view.choice === 0 ? 'You skipped protection tonight.' : 'Your protection choice is private.') : 'Waiting for the next step.'}</p>}
+      {!opening && view.submitted && <p className="lock-status" role="status">Choice locked in. {night && view.role === 'protector' ? (view.choice === 0 ? 'You skipped protection tonight.' : 'Your protection choice is private.') : voting ? (view.choice === 0 ? 'You abstained. No vote was cast.' : 'Your vote was recorded. Waiting for the other votes.') : 'Waiting for the next step.'}</p>}
       {!dawn && !!view.dawnClues.length && <details>
         <summary>Review your private observations</summary>
         <DawnClues clues={view.dawnClues} />
