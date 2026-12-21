@@ -67,11 +67,12 @@ try {
     }))
   }
 
-  async function reveal(seats, isRematch = false, useMinion = false) {
-    await command(useMinion ? 'start-minion' : 'start')
+  async function reveal(seats, isRematch = false, useMinion = false, alreadyStarted = false) {
+    if (!alreadyStarted) await command(useMinion ? 'start-minion' : 'start')
     await phase('reveal')
     await Promise.all(seats.map(async seat => {
       const heading = await seat.tab.getByRole('heading', { name: /Your role is/ }).innerText()
+      if (isRematch) assert.equal(await seat.tab.locator('.dawn-clue').count(), 0)
       seat.role = heading.includes('Werewolf') ? 'werewolf' : heading.includes('Protector') ? 'protector' : heading.includes('Holdout') ? 'holdout' : heading.includes('Minion') ? 'minion' : 'loyalist'
       if (seat.role !== 'werewolf') assert.equal(await seat.tab.getByText('Packmates:').count(), 0)
       const button = await seat.tab.getByRole('button', { name: 'Ready' }).boundingBox()
@@ -561,7 +562,11 @@ try {
         'Your role is Werewolf',
       ])
     }
-    console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch passed.`)
+    // Exercise the new deal through the public opening; do not stop at role reveal.
+    // reveal checks that each controller gets exactly one new-deal card whose
+    // leads refer to the current portraits and narrow to the correct overlap.
+    await reveal(seats, true, false, true)
+    console.log(`${count}-seat opening, night, shield where applicable, dawn, runoff, victory, and rematch observation reset passed.`)
   }
   }
 } finally {
